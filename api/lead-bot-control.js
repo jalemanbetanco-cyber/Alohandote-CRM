@@ -1,0 +1,51 @@
+import {availabilityAdmin} from '../lib/lead-bot/availability.mjs';
+import {readAudience,audienceAction} from '../lib/lead-bot/audience.mjs';
+import {readContent,writeContent} from '../lib/lead-bot/content.mjs';
+import {humanReply} from '../lib/lead-bot/human.mjs';
+import {adminServices,requireAdmin,botConfiguration} from '../lib/lead-bot/admin.mjs';
+import {freshSession} from '../src/modules/leadBot/flow.mjs';
+import {drain} from '../lib/lead-bot/engine.mjs';
+const response=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
+async function handler(request){
+ try{
+  const services=adminServices();const uid=await requireAdmin(request,services),db=services.db;
+  if(request.method==='GET'){
+   const rows=await db.collection('leadBotSessions').orderBy('updatedAt','desc').limit(20).get();
+   const config=botConfiguration();
+   const questions=await db.collection('leadBotAudit').where('status','==','pending').limit(100).get();
+   return response({audience:await readAudience(db),questions:questions.docs.filter(d=>d.data().status==='pending').map(d=>({id:d.id,question:d.data().question,module:d.data().module||'car'})),content:await readContent(db),config:{enabled:config.enabled,live:config.live,missing:config.missing},sessions:rows.docs.map(doc=>{const d=doc.data();return {id:doc.id,phone:d.phone||'',name:d.data?.customerName||d.profileName||'',mode:d.mode||'bot',stage:d.stage||'service',updatedAt:d.updatedAt||0,data:d.data||{},lastError:d.lastError||'',audienceReason:d.audienceReason||'',lastMessage:d.lastMessage||'',lastAgentReply:d.lastAgentReply||'',leadId:d.leadId||'',pendingQuestion:d.pendingQuestion||''};})});
+  }
+  if(request.method!=='POST')return response({error:'Método no permitido.'},405);
+  if(Number(request.headers.get('content-length')||0)>200000)return response({error:'Contenido demasiado grande.'},413);
+  const raw=await request.text();if(raw.length>200000)return response({error:'Contenido demasiado grande.'},413);const body=JSON.parse(raw);
+  if(['availabilityRead','availabilitySave'].includes(body.action)){try{return response(await availabilityAdmin(db,body,uid));}catch(e){return response({error:e.message},400);}}
+  if(['audienceSync','audienceImport','audienceConfirm'].includes(body.action)){try{return response({audience:await audienceAction(db,body)});}catch(e){return response({error:e.message},400);}}
+  if(body.action==='resolveQuestion'){if(!/^question-[a-f0-9]{64}$/.test(body.questionId||''))return response({error:'Pregunta inválida.'},400);await db.collection('leadBotAudit').doc(body.questionId).set({status:'reviewed',reviewedAt:Date.now(),reviewedBy:uid},{merge:true});return response({ok:true});}
+  if(['saveContent','publishContent'].includes(body.action))return response(await writeContent(db,{action:body.action,content:body.content,revision:body.revision,uid}));
+  if(!/^[a-f0-9]{64}$/.test(body.sessionId||'')||!['pause','restart','drain','reply'].includes(body.action))return response({error:'Solicitud inválida.'},400);
+  const target=db.collection('leadBotSessions').doc(body.sessionId);
+  if(body.action==='reply'){
+   if(process.env.BOT_ENABLED!=='true')return response({error:'El bot está desactivado.'},409);
+   const session=await target.get(),phones=String(process.env.BOT_TEST_PHONES||'').split(',').map(v=>v.replace(/\D/g,''));
+   if(process.env.BOT_LIVE!=='true'&&!phones.includes(session.data()?.phone))return response({error:'Teléfono fuera de la lista de prueba.'},403);
+   return response(await humanReply(db,{sessionId:body.sessionId,text:body.text,requestId:body.requestId,uid}));
+  }
+  if(body.action==='drain'){
+   if(process.env.BOT_ENABLED!=='true')return response({error:'El bot está desactivado.'},409);
+   const session=await target.get();const phones=String(process.env.BOT_TEST_PHONES||'').split(',').map(v=>v.replace(/\D/g,''));
+   if(process.env.BOT_LIVE!=='true'&&!phones.includes(session.data()?.phone))return response({error:'Este teléfono no está autorizado en modo de prueba.'},403);
+   await drain(db,body.sessionId,{faq:JSON.parse(process.env.BOT_FAQ_JSON||'{}')});return response({ok:true});
+  }
+  await db.runTransaction(async tx=>{const snap=await tx.get(target);if(!snap.exists)throw new Error('missing-session');const current=snap.data();if(current.leaseUntil>Date.now())throw new Error('busy');
+   const now=Date.now();
+   const patch=body.action==='pause'?{mode:'human',automationOverride:false,lastHumanAt:now,updatedAt:now}: {...freshSession(),automationOverride:true,audienceReason:'Bot activado manualmente',serviceKey:'',flowSchema:3,lastHumanAt:0,leadId:'',cycle:Number(current.cycle||1)+1,updatedAt:now,lastError:'',pendingQuestion:''};
+   // update evita que se fusionen datos de la solicitud anterior al reiniciar.
+   tx.update(target,patch);
+   tx.set(db.collection('leadBotAudit').doc(),{sessionId:body.sessionId,action:body.action,actorUid:uid,at:now,previousMode:current.mode||'bot'});
+  });return response({ok:true});
+ }catch(error){
+  const code=error.message;const specific={'content-conflict':'Otro administrador guardó cambios. Vuelve a cargar el editor antes de guardar.','invalid-bot-content':'Revisa los textos, enlaces HTTPS, palabras repetidas y orden de preguntas. Comprueba las preguntas y respuestas del servicio seleccionado.','delivery-review':'No se confirmó el envío. Revisa el chat antes de volver a responder.','take-over-first':'Pulsa Tomar conversación antes de responder.','window-closed':'Pasaron 24 horas desde el último mensaje del cliente. Espera un mensaje nuevo; el piloto no envía plantillas fuera de esa ventana.','invalid-reply':'Escribe un mensaje de hasta 1500 caracteres.'};return response({...(code==='invalid-bot-content'?{issues:error.issues||[]}:{}),error:specific[code]|| (code==='unauthorized'?'Inicia sesión nuevamente.':code==='forbidden'?'Solo un administrador puede gestionar el bot.':code==='busy'?'El bot está procesando un mensaje. Reintenta en unos segundos.':'No se pudo consultar o actualizar el bot. Revisa su configuración del servidor.')},['unauthorized','forbidden'].includes(code)?403:code==='content-conflict'?409:code==='invalid-bot-content'?400:503);
+ }
+}
+export const GET=handler;
+export const POST=handler;

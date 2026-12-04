@@ -74,8 +74,13 @@ export function stepSession(previous,input,options={}){
  const transcript=input.transcription||input.transcript||input.voiceTranscript||input.caption||input.text||input.body||'';
  const text=clean(transcript),n=normalize(text);
  const returning=input.returningClient===true;
- const recurringGreeting='Hola 👋 Soy el asistente virtual de José Alemán. 🤖';
- const recurringWelcome=recurringGreeting+'\n\n¿En qué puedo ayudarte?\n1. Renta Car\n2. Alojamientos';
+ const recurringGreeting='Hola 👋 Soy el asistente virtual de Alohandote. 🤖';
+ const withRecurringGreeting=body=>{
+  if(s.data.recurringGreetingShown===true)return body;
+  s.data.recurringGreetingShown=true;
+  return recurringGreeting+'\n\n'+body;
+ };
+ const recurringWelcome=()=>withRecurringGreeting('¿En qué puedo ayudarte?\n1. Renta Car\n2. Alojamientos');
  const recurringCarPrompt='¿Podrías indicarme los siguientes datos?\n\n📅 *Retiro:* Fecha y hora.\n📅 *Devolución:* Fecha y hora.';
  const recurringDates='📅 ¿Podrías indicarme la fecha de entrada y salida que necesitas?';
  if(text==='.')return pass('');
@@ -84,7 +89,7 @@ export function stepSession(previous,input,options={}){
  if(s.flowSchema!==3&&s.stage!=='service'){s.serviceKey=/aloj/i.test(s.data.service||'')?'lodging':'car';s.stage='module';}
  if(s.stage==='service'){s.serviceKey='';s.flowSchema=3;}
  let key=s.serviceKey;
- if(!key){key=(aliasMatches(text,config.modules.lodging.aliases)||/\b(airbnb|arb|apartamentos?|aptos?|hospedaje|alojamientos?)\b/.test(n))?'lodging':(aliasMatches(text,config.modules.car.aliases)||rentalWords.test(n)||travelIntent(n)&&/\b(?:tarifas?|precios?|alquiler|alquilar|rentar|cotizar|cotizacion)\b/.test(n))?'car':'';if(!key){if(returning&&!hasMedia&&text){s.lastMenuAt=new Date(options.now||new Date()).getTime();return end(recurringWelcome);}if(hasMedia&&!text){const audio=['audio','voice','voice_note','voice-note','ptt'].includes(inputType);return end(audio?`Por el momento, no puedo reproducir audios ni notas de voz.\nPara continuar con tu consulta, por favor ayúdame respondiendo por escrito e indícame qué servicio necesitas.\n\n${returning?recurringWelcome:config.welcome}`:`Gracias, recibí tu archivo. Para orientarte, escribe brevemente qué servicio necesitas.\n\n${returning?recurringWelcome:config.welcome}`);}const stamp=new Date(options.now||new Date()).getTime();if(/^(hola|buenas|buenos dias|buenas tardes|buenas noches)[.!]?$/.test(n)&&s.lastMenuAt&&stamp-s.lastMenuAt<120000)return end();if(s.lastMenuAt&&stamp-s.lastMenuAt<120000)return end('¿Qué servicio necesitas?\n1. Renta Car\n2. Alojamientos\n\nResponde con el nombre del servicio o con 1 o 2.');s.lastMenuAt=stamp;return end(config.welcome);}s.serviceKey=key;s.data.service=config.modules[key].label;s.flowSchema=3;s.data.answers={};s.stage='module';s.pendingQuestion='';}
+ if(!key){key=(aliasMatches(text,config.modules.lodging.aliases)||/\b(airbnb|arb|apartamentos?|aptos?|hospedaje|alojamientos?)\b/.test(n))?'lodging':(aliasMatches(text,config.modules.car.aliases)||rentalWords.test(n)||travelIntent(n)&&/\b(?:tarifas?|precios?|alquiler|alquilar|rentar|cotizar|cotizacion)\b/.test(n))?'car':'';if(!key){if(returning&&!hasMedia&&text){s.lastMenuAt=new Date(options.now||new Date()).getTime();return end(recurringWelcome());}if(hasMedia&&!text){const audio=['audio','voice','voice_note','voice-note','ptt'].includes(inputType);return end(audio?`Por el momento, no puedo reproducir audios ni notas de voz.\nPara continuar con tu consulta, por favor ayúdame respondiendo por escrito e indícame qué servicio necesitas.\n\n${returning?recurringWelcome():config.welcome}`:`Gracias, recibí tu archivo. Para orientarte, escribe brevemente qué servicio necesitas.\n\n${returning?recurringWelcome():config.welcome}`);}const stamp=new Date(options.now||new Date()).getTime();if(/^(hola|buenas|buenos dias|buenas tardes|buenas noches)[.!]?$/.test(n)&&s.lastMenuAt&&stamp-s.lastMenuAt<120000)return end();if(s.lastMenuAt&&stamp-s.lastMenuAt<120000)return end('¿Qué servicio necesitas?\n1. Renta Car\n2. Alojamientos\n\nResponde con el nombre del servicio o con 1 o 2.');s.lastMenuAt=stamp;return end(config.welcome);}s.serviceKey=key;s.data.service=config.modules[key].label;s.flowSchema=3;s.data.answers={};s.stage='module';s.pendingQuestion='';}
  const m=config.modules[key];if(!m)return pass(config.handoff);
  if(hasMedia&&!text){
   s.mode='bot';
@@ -97,6 +102,14 @@ export function stepSession(previous,input,options={}){
  const carEnabled=key==='car'&&['review','auto'].includes(options.carAvailabilityMode);
  const carPrompt=returning?recurringCarPrompt:options.carQuotePrompt||CAR_QUOTE_PROMPT;
  const askCar=()=>{s.stage='car_quote';s.mode='bot';return end(carPrompt);};
+ const collectCar=()=>{s.stage='car_quote';s.mode='bot';
+  const parsed= parseNaturalRequest(text,{now:options.now||new Date(),previous:s.carPartial||{}});const partial=parsed.data;s.carPartial=partial;
+  if(parsed.error)return end(parsed.error);
+  const missing=missingCarQuestion(partial);if(missing)return end(missing);
+  let request;try{request=carRequest(partial,options.now||new Date());}catch(e){s.carPartial={};return end(e.message+'\n\n'+carPrompt);}
+  Object.assign(s.data,request);s.data.answers.car_dates={label:'Retiro y devolución',value:`${dateLabel(request.startDate)} ${request.deliveryTime} al ${dateLabel(request.endDate)} ${request.returnTime}`};s.carPartial={};s.stage='availability_search';s.mode='bot';
+  return {...end(),availability:true};
+ };
  const unanswered=()=>m.questions.find(q=>!s.data.answers[q.id]);
  const listen=()=>{s.stage='listening';s.mode='bot';return end();};
  const next=()=>{const q=unanswered();if(!q&&key==='lodging'&&options.availabilityMode&&options.availabilityMode!=='off'){if(!s.data.startDate||!s.data.endDate){const dateQuestion=m.questions.find(item=>item.type==='dates');if(dateQuestion){s.stage='q:'+dateQuestion.id;return end(questionText(dateQuestion,key));}}if(!s.data.passengers){const peopleQuestion=m.questions.find(item=>item.type==='people');if(peopleQuestion){s.stage='q:'+peopleQuestion.id;return end(questionText(peopleQuestion,key));}}s.stage='availability_search';s.mode='bot';return {...end(),availability:true};}if(!q)return pass(key==='lodging'&&m.completion==='¡Gracias! 😊 En unos minutos te enviaremos las opciones disponibles para esas fechas y cantidad de personas.'?'Ok, enseguida te enviaremos las opciones disponibles.':m.completion);s.stage='q:'+q.id;return end(questionText(q,key));};
@@ -118,7 +131,8 @@ export function stepSession(previous,input,options={}){
   if(first){
    const configured=m.faqs.find(f=>f.image&&f.aliases.some(a=>travelWords.test(normalize(a))));
    const url=configured?.image||options.travelCatalogUrl||'https://alohandote-guias.vercel.app/bot/tarifas-viajes.png';
-   messages.push({type:'text',text:'🚘 Te comparto nuestro catálogo de tarifas para viajes. Los precios y la disponibilidad están sujetos a confirmación según el destino y la duración.'});
+   const travelIntro='🚘 Te comparto nuestro catálogo de tarifas para viajes. Los precios y la disponibilidad están sujetos a confirmación según el destino y la duración.';
+   messages.push({type:'text',text:returning?withRecurringGreeting(travelIntro):travelIntro});
    messages.push({type:'image',url});
   }
   const city=n.match(distantCity)?.[0];
@@ -148,12 +162,12 @@ export function stepSession(previous,input,options={}){
    else if(dates.recognized){initialLodgingPrompt=dates.error;const q=m.questions.find(q=>q.type==='dates');if(q)s.partial={id:q.id,signature:JSON.stringify([q.type,q.fields,q.min,q.max,q.options]),data:Object.fromEntries(Object.entries(dates.data).filter(([,v])=>v!==undefined))};}
   }
   s.flowSchema=3;
-  const result=carEnabled?askCar():m.mode==='stayActive'&&!returning?listen():m.mode==='afterIntro'&&!returning?pass(m.completion):next();
+  const result=carEnabled?(parseNaturalRequest(text,{now:options.now||new Date()}).recognized?collectCar():askCar()):m.mode==='stayActive'&&!returning?listen():m.mode==='afterIntro'&&!returning?pass(m.completion):next();
   if(initialLodgingPrompt&&result.session.stage===('q:'+m.questions.find(q=>q.type==='dates')?.id))result.reply=initialLodgingPrompt;
   if(returning){
-   const intro=recurringGreeting+'\n\nCon gusto te ayudo a consultar las opciones de '+(key==='lodging'?'alojamientos':'vehículos')+' disponibles.';
+   const intro='Con gusto te ayudo a consultar las opciones de '+(key==='lodging'?'alojamientos':'vehículos')+' disponibles.';
    if(key==='lodging'&&result.session.stage===('q:'+m.questions.find(q=>q.type==='dates')?.id)&&!initialLodgingPrompt)result.reply=recurringDates;
-   if(!result.availability){result.reply=[intro,result.reply].filter(Boolean).join('\n\n');}
+   if(!result.availability){result.reply=withRecurringGreeting([intro,result.reply].filter(Boolean).join('\n\n'));}
    return result;
   }
   if(m.intro)messages.push({type:'text',text:m.intro});if(m.image)messages.push({type:'image',url:m.image});if(m.conditions)messages.push({type:'text',text:m.conditions});if(result.reply)messages.push({type:'text',text:result.reply});return result;
@@ -180,12 +194,7 @@ export function stepSession(previous,input,options={}){
  if(faq){if(faq.answer)messages.push({type:'text',text:faq.answer});if(faq.image)messages.push({type:'image',url:faq.image});const result=faq.handoff?pass(m.completion):carEnabled?askCar():m.mode==='stayActive'&&!input.returningClient?listen():next();if(result.reply)messages.push({type:'text',text:result.reply});return result;}
  if(/\b(catalogo|condiciones)\b/.test(n)){if(n.includes('catalogo')&&m.image)messages.push({type:'image',url:m.image});if(n.includes('condiciones')&&m.conditions)messages.push({type:'text',text:m.conditions});if(messages.length){const result=carEnabled?askCar():m.mode==='stayActive'&&!input.returningClient?listen():next();if(result.reply)messages.push({type:'text',text:result.reply});return result;}}
  if(carEnabled&&(s.stage==='car_quote'||s.stage==='listening')){
-  const parsed= parseNaturalRequest(text,{now:options.now||new Date(),previous:s.carPartial||{}});const partial=parsed.data;s.carPartial=partial;
-  if(parsed.error)return end(parsed.error);
-  const missing=missingCarQuestion(partial);if(missing)return end(missing);
-  let request;try{request=carRequest(partial,options.now||new Date());}catch(e){s.carPartial={};return end(e.message+'\n\n'+carPrompt);}
-  Object.assign(s.data,request);s.data.answers.car_dates={label:'Retiro y devolución',value:`${dateLabel(request.startDate)} ${request.deliveryTime} al ${dateLabel(request.endDate)} ${request.returnTime}`};s.carPartial={};s.stage='availability_search';s.mode='bot';
-  return {...end(),availability:true};
+  return collectCar();
  }
  const lodgingQuestion=key==='lodging'?m.questions.find(q=>'q:'+q.id===s.stage):null;
  const lodgingInput=lodgingQuestion&&['dates','people'].includes(lodgingQuestion.type)?parseLodgingDates(text,{now:options.now||new Date(),previous:s.partial?.data||s.data}):null;

@@ -51,6 +51,17 @@ export function parseAnswer(q,text,previous={},now=new Date(),context={}){
  return {value,parsed:out,error};
 }
 const questionText=(q,key)=>{let text=q.text;if(key==='lodging'&&q.type==='dates')text='📅 ¿Para qué fechas buscas alojamiento?';if(key==='lodging'&&q.type==='people')text='👥 ¿Cuántas personas se hospedarán?';return text+(q.type==='choice'?'\n'+q.options.map((v,i)=>(i+1)+'. '+v).join('\n'):'')+(!q.required?'\nSi prefieres, puedes escribir «saltar».':'');};
+const rentalWords=/\b(?:vehiculos?|carros?|autos?|coches?|rent a car|renta car|rentacar|alquiler de vehiculos|alquiler de carros)\b/;
+const lodgingWords=/\b(?:alojamientos?|apartamentos?|aptos?|airbnb|hospedaje|hospedarme|habitaciones?)\b/;
+const distantCity=/\b(?:anaco|cumana|el tigre|maturin|carupano|guarico|caracas|puerto ordaz|maracay|valencia|barquisimeto|maracaibo|san cristobal|merida|ciudad bolivar|tucupita|coro|acarigua|san juan de los morros|calabozo|porlamar|margarita|la guaira|guatire|guarenas|punto fijo|barinas|valle de la pascua|zaraza|cantaura|clarines|piritu|soledad)\b/;
+const travelWords=/\b(?:viajes?|viajar|viajaremos|viajo|viajando|viajaria|viajare|larga distancia|fuera de (?:la ciudad|anzoategui|el estado)|carretera|kilometraje|kilometros|km|recorrido largo|salir del estado|salir de la ciudad)\b/;
+const travelIntent=n=>travelWords.test(n)||distantCity.test(n);
+export function newCommercialRequest(input,content){
+ const n=normalize(input?.text||input?.body||'');
+ if(!n||/\b(?:reclamo|emergencia|accidente|reembolso|reserva existente|mi reserva|mi contrato|cancelar|ya pague|devolver la garantia|asesor|humano)\b/.test(n))return false;
+ const service=rentalWords.test(n)||lodgingWords.test(n)||['car','lodging'].some(k=>aliasMatches(n,(content?.modules?.[k]?.aliases||[]).filter(a=>!/^\d+$/.test(a))));
+ return service&&/\b(?:hola|buenas|buenos dias|necesito|quisiera|queria|quiero|busco|consulta|consultar|informacion|disponibilidad|disponible[s]?|cotizar|cotizacion|alquilar|rentar|precio[s]?|tarifa[s]?|tienes|tienen|hay|me interesa)\b/.test(n);
+}
 export function stepSession(previous,input,options={}){
  const config=options.content;if(config?.schema!==3)return legacyStep(previous,input,options);
  const s=structuredClone(previous||freshSession());s.data||={};s.data.answers||={};s.turns=(s.turns||0)+1;let messages=[];
@@ -67,12 +78,13 @@ export function stepSession(previous,input,options={}){
  const recurringWelcome=recurringGreeting+'\n\n¿En qué puedo ayudarte?\n1. Renta Car\n2. Alojamientos';
  const recurringCarPrompt='¿Podrías indicarme los siguientes datos?\n\n📅 *Retiro:* Fecha y hora.\n📅 *Devolución:* Fecha y hora.';
  const recurringDates='📅 ¿Podrías indicarme la fecha de entrada y salida que necesitas?';
+ if(text==='.')return pass('');
  if(/^(no gracias|gracias no|no me interesa|no deseo continuar|cancelar consulta)[.!]?$/.test(n))return pass('');
  if(/\b(asesor|agente|humano|operador|reclamo|emergencia|negociar|rebaja|descuento)\b/.test(n))return pass(config.handoff);
  if(s.flowSchema!==3&&s.stage!=='service'){s.serviceKey=/aloj/i.test(s.data.service||'')?'lodging':'car';s.stage='module';}
  if(s.stage==='service'){s.serviceKey='';s.flowSchema=3;}
  let key=s.serviceKey;
- if(!key){key=(aliasMatches(text,config.modules.lodging.aliases)||/\b(airbnb|arb|apartamentos?|aptos?|hospedaje|alojamientos?)\b/.test(n))?'lodging':(aliasMatches(text,config.modules.car.aliases)||returning&&/\b(vehiculos?|carros?|autos?|rent a car|rentacar)\b/.test(n))?'car':'';if(!key){if(returning&&!hasMedia&&text){s.lastMenuAt=new Date(options.now||new Date()).getTime();return end(recurringWelcome);}if(hasMedia&&!text){const audio=['audio','voice','voice_note','voice-note','ptt'].includes(inputType);return end(audio?`Por el momento, no puedo reproducir audios ni notas de voz.\nPara continuar con tu consulta, por favor ayúdame respondiendo por escrito e indícame qué servicio necesitas.\n\n${returning?recurringWelcome:config.welcome}`:`Gracias, recibí tu archivo. Para orientarte, escribe brevemente qué servicio necesitas.\n\n${returning?recurringWelcome:config.welcome}`);}const stamp=new Date(options.now||new Date()).getTime();if(/^(hola|buenas|buenos dias|buenas tardes|buenas noches)[.!]?$/.test(n)&&s.lastMenuAt&&stamp-s.lastMenuAt<120000)return end();if(s.lastMenuAt&&stamp-s.lastMenuAt<120000)return end('¿Qué servicio necesitas?\n1. Renta Car\n2. Alojamientos\n\nResponde con el nombre del servicio o con 1 o 2.');s.lastMenuAt=stamp;return end(config.welcome);}s.serviceKey=key;s.data.service=config.modules[key].label;s.flowSchema=3;s.data.answers={};s.stage='module';s.pendingQuestion='';}
+ if(!key){key=(aliasMatches(text,config.modules.lodging.aliases)||/\b(airbnb|arb|apartamentos?|aptos?|hospedaje|alojamientos?)\b/.test(n))?'lodging':(aliasMatches(text,config.modules.car.aliases)||rentalWords.test(n)||travelIntent(n)&&/\b(?:tarifas?|precios?|alquiler|alquilar|rentar|cotizar|cotizacion)\b/.test(n))?'car':'';if(!key){if(returning&&!hasMedia&&text){s.lastMenuAt=new Date(options.now||new Date()).getTime();return end(recurringWelcome);}if(hasMedia&&!text){const audio=['audio','voice','voice_note','voice-note','ptt'].includes(inputType);return end(audio?`Por el momento, no puedo reproducir audios ni notas de voz.\nPara continuar con tu consulta, por favor ayúdame respondiendo por escrito e indícame qué servicio necesitas.\n\n${returning?recurringWelcome:config.welcome}`:`Gracias, recibí tu archivo. Para orientarte, escribe brevemente qué servicio necesitas.\n\n${returning?recurringWelcome:config.welcome}`);}const stamp=new Date(options.now||new Date()).getTime();if(/^(hola|buenas|buenos dias|buenas tardes|buenas noches)[.!]?$/.test(n)&&s.lastMenuAt&&stamp-s.lastMenuAt<120000)return end();if(s.lastMenuAt&&stamp-s.lastMenuAt<120000)return end('¿Qué servicio necesitas?\n1. Renta Car\n2. Alojamientos\n\nResponde con el nombre del servicio o con 1 o 2.');s.lastMenuAt=stamp;return end(config.welcome);}s.serviceKey=key;s.data.service=config.modules[key].label;s.flowSchema=3;s.data.answers={};s.stage='module';s.pendingQuestion='';}
  const m=config.modules[key];if(!m)return pass(config.handoff);
  if(hasMedia&&!text){
   s.mode='bot';
@@ -97,6 +109,35 @@ export function stepSession(previous,input,options={}){
   if(dates.recognized||guests)return next();
   return end('¿Qué deseas actualizar: las *fechas* o la cantidad de *huéspedes*? Puedes enviarme directamente el dato corregido.');
  };
+ if(key==='car'&&(travelIntent(n)||s.stage==='car_travel')){
+  const first=s.stage!=='car_travel';
+  s.mode='bot';s.stage='car_travel';
+  const prior=s.carPartial||{};
+  const parsed=parseNaturalRequest(text,{now:options.now||new Date(),previous:prior});
+  s.carPartial=parsed.data;
+  if(first){
+   const configured=m.faqs.find(f=>f.image&&f.aliases.some(a=>travelWords.test(normalize(a))));
+   const url=configured?.image||options.travelCatalogUrl||'https://alohandote-guias.vercel.app/bot/tarifas-viajes.png';
+   messages.push({type:'text',text:'🚘 Te comparto nuestro catálogo de tarifas para viajes. Los precios y la disponibilidad están sujetos a confirmación según el destino y la duración.'});
+   messages.push({type:'image',url});
+  }
+  const city=n.match(distantCity)?.[0];
+  if(city)s.data.travelDestination=city;
+  else if(s.travelAwaitingDestination&&text&&!parsed.recognized&&!travelWords.test(n)&&!/[?¿]/.test(text)&&n.length>2&&!/^(hola|gracias|ok|si|no|listo|buenas)$/.test(n))s.data.travelDestination=text;
+  s.data.travelRequest=true;
+  s.data.answers.travel={label:'Viaje',value:s.data.travelDestination||'Destino por confirmar'};
+  const respond=reply=>{if(messages.length)messages.push({type:'text',text:reply});return end(reply);};
+  if(!s.data.travelDestination){s.travelAwaitingDestination=true;return respond('📍 ¿A qué destino deseas viajar?');}
+  s.travelAwaitingDestination=false;
+  if(parsed.error)return respond(parsed.error);
+  const missing=missingCarQuestion(s.carPartial);
+  if(missing)return respond(missing);
+  try{Object.assign(s.data,carRequest(s.carPartial,options.now||new Date()));}catch(error){s.carPartial={};return respond(error.message+'\n\n'+carPrompt);}
+  s.data.answers.car_dates={label:'Retiro y devolución',value:dateLabel(s.data.startDate)+' '+s.data.deliveryTime+' al '+dateLabel(s.data.endDate)+' '+s.data.returnTime};
+  const reply='Perfecto, ya tengo los datos del viaje. Nuestro equipo confirmará los vehículos disponibles y la tarifa correspondiente a tu recorrido.';
+  if(messages.length)messages.push({type:'text',text:reply});
+  return pass(reply);
+ }
  if(key==='lodging'&&s.stage==='lodging_correct')return correctLodging();
  if(s.stage==='module'||!String(s.stage).startsWith('q:')&&s.flowSchema!==3){
   let initialLodgingPrompt='';
@@ -139,7 +180,6 @@ export function stepSession(previous,input,options={}){
  if(faq){if(faq.answer)messages.push({type:'text',text:faq.answer});if(faq.image)messages.push({type:'image',url:faq.image});const result=faq.handoff?pass(m.completion):carEnabled?askCar():m.mode==='stayActive'&&!input.returningClient?listen():next();if(result.reply)messages.push({type:'text',text:result.reply});return result;}
  if(/\b(catalogo|condiciones)\b/.test(n)){if(n.includes('catalogo')&&m.image)messages.push({type:'image',url:m.image});if(n.includes('condiciones')&&m.conditions)messages.push({type:'text',text:m.conditions});if(messages.length){const result=carEnabled?askCar():m.mode==='stayActive'&&!input.returningClient?listen():next();if(result.reply)messages.push({type:'text',text:result.reply});return result;}}
  if(carEnabled&&(s.stage==='car_quote'||s.stage==='listening')){
-  if(/\b(viaje|viajar|fuera de la ciudad|caracas|larga distancia)\b/.test(n))return pass('Ese destino requiere una cotización especial. Voy a dejar tu solicitud para que el equipo confirme la tarifa. Si deseas, también puedo revisar la disponibilidad del vehículo para esas fechas.');
   const parsed= parseNaturalRequest(text,{now:options.now||new Date(),previous:s.carPartial||{}});const partial=parsed.data;s.carPartial=partial;
   if(parsed.error)return end(parsed.error);
   const missing=missingCarQuestion(partial);if(missing)return end(missing);

@@ -56,11 +56,17 @@ const lodgingWords=/\b(?:alojamientos?|apartamentos?|aptos?|airbnb|hospedaje|hos
 const distantCity=/\b(?:anaco|cumana|el tigre|maturin|carupano|guarico|caracas|puerto ordaz|maracay|valencia|barquisimeto|maracaibo|san cristobal|merida|ciudad bolivar|tucupita|coro|acarigua|san juan de los morros|calabozo|porlamar|margarita|la guaira|guatire|guarenas|punto fijo|barinas|valle de la pascua|zaraza|cantaura|clarines|piritu|soledad)\b/;
 const travelWords=/\b(?:viajes?|viajar|viajaremos|viajo|viajando|viajaria|viajare|larga distancia|fuera de (?:la ciudad|anzoategui|el estado)|carretera|kilometraje|kilometros|km|recorrido largo|salir del estado|salir de la ciudad)\b/;
 const travelIntent=n=>travelWords.test(n)||distantCity.test(n);
-export function newCommercialRequest(input,content){
+export function commercialService(input,content){
  const n=normalize(input?.text||input?.body||'');
- if(!n||/\b(?:reclamo|emergencia|accidente|reembolso|reserva existente|mi reserva|mi contrato|cancelar|ya pague|devolver la garantia|asesor|humano)\b/.test(n))return false;
- const service=rentalWords.test(n)||lodgingWords.test(n)||['car','lodging'].some(k=>aliasMatches(n,(content?.modules?.[k]?.aliases||[]).filter(a=>!/^\d+$/.test(a))));
- return service&&/\b(?:hola|buenas|buenos dias|necesito|quisiera|queria|quiero|busco|consulta|consultar|informacion|disponibilidad|disponible[s]?|cotizar|cotizacion|alquilar|rentar|precio[s]?|tarifa[s]?|tienes|tienen|hay|me interesa)\b/.test(n);
+ if(!n||/\b(?:reclamo|emergencia|accidente|reembolso|reserva existente|mi reserva|mi contrato|cancelar|ya pague|devolver la garantia|asesor|humano|no necesito|no quiero|no me interesa|ya no)\b/.test(n))return '';
+ const car=rentalWords.test(n)||aliasMatches(n,(content?.modules?.car?.aliases||[]).filter(a=>!/^\d+$/.test(a)));
+ const lodging=lodgingWords.test(n)||aliasMatches(n,(content?.modules?.lodging?.aliases||[]).filter(a=>!/^\d+$/.test(a)));
+ const signal=/\b(?:hola|buenas|buenos dias|necesito|quisiera|queria|quiero|busco|consulta|consultar|consultarte|informacion|informarme|disponibilidad|disponibles?|cotizar|cotizacion|alquilar|alquiler|rentar|renta|precios?|tarifas?|tienes|tienen|hay|me interesa|preguntar|preguntarte|preguntarle|olvide|tambien|aprovecho|por cierto|otra cosa|saber|ofrecen|ofreces|cuanto|cuesta|cuestan|que tal)\b/.test(n);
+ const standalone=/^(?:vehiculos?|carros?|autos?|coches?|rent a car|renta car|rentacar|alojamientos?|apartamentos?|aptos?|airbnb|hospedaje)$/.test(n);
+ if(car===lodging||(!signal&&!standalone))return '';
+ return car?'car':'lodging';
+}
+export function newCommercialRequest(input,content){return !!commercialService(input,content);
 }
 export function stepSession(previous,input,options={}){
  const config=options.content;if(config?.schema!==3)return legacyStep(previous,input,options);

@@ -18,7 +18,10 @@ export function carRequest(data,now=new Date()){
  if(!Number.isInteger(people)||people<1||people>100)throw Error('Indícame una cantidad válida de pasajeros.');
  const transmission=['automatic','manual','any'].includes(data.transmissionPreference)?data.transmissionPreference:'any';
  const transmissionFallback=['automatic','manual'].includes(data.transmissionFallback)&&data.transmissionFallback!==transmission?data.transmissionFallback:'';
- const modelPreference=typeof data.modelPreference==='string'?data.modelPreference.slice(0,60):'';
+ const rawModel=typeof data.modelPreference==='string'?data.modelPreference.slice(0,60):'';
+ // A generic request for an economical car is not a make/model filter.
+ const modelWords=norm(rawModel).replace(/[^a-z0-9 ]/g,' ').trim();
+ const modelPreference=/^(?:(?:un|una|el|la|vehiculo|vehiculos|carro|carros|auto|autos|coche|coches|modelo|economico|economica|economicos|economicas|barato|barata|baratos|baratas|automatico|automatica|sincronico|sincronica|manual|de|bajo|costo|mas)\s*)+$/.test(modelWords)?'':rawModel;
  const travelRequest=data.travelRequest===true,travelDestination=travelRequest?String(data.travelDestination||'').slice(0,80):'';
  const b=data.carBudget,budget=!travelRequest&&b?.currency==='EUR'&&['unit','total'].includes(b.scope)&&Number.isFinite(b.amount)&&b.amount>0?b:null;
  return {startDate,endDate,deliveryTime,returnTime,days,people,transmission,transmissionFallback,modelPreference,travelRequest,travelDestination,budget};
@@ -35,13 +38,16 @@ function transferOverlap(r,q){
  if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start){const day=rawStart.slice(0,10);return !dateOk(day)||(day>=q.startDate&&day<=q.endDate);}
  return start<carTimestamp(q.endDate,q.returnTime)&&end>carTimestamp(q.startDate,q.deliveryTime);
 }
-export function carRows(assets,records,transfers,q){
- const blocking=records.filter(r=>!released(r));
- const orphan=blocking.filter(r=>!assets.some(a=>String(a.id)===String(r.vehicleId||'')));
+export function carRows(assets,records,transfers,q,{isNonBlockingShortMaintenance=()=>false}={}){
+ // Match the same vehicle identity and daily rental interval as the CRM.
+ // A missing vehicle ID is still ambiguous and cannot establish safe availability.
+ const blocking=records.filter(r=>!released(r)&&!(['maintenance','mantenimiento','correctivo','preventivo'].includes(norm(r.status))&&isNonBlockingShortMaintenance(r)));
+ const unassigned=blocking.filter(r=>!String(r.vehicleId||'').trim());
+ const trips=transfers.filter(r=>r.logisticsVehicleId&&(r.serviceType==='transfer'||!r.serviceType)&&!['cotizacion','cancelada','cancelado','cancelled','canceled'].includes(norm(r.status)));
  return assets.filter(rentable).filter(a=>carCapacity(a)>=q.people&&vehicleMatches(a,q)).filter(a=>!q.budget||(q.budget.scope==='unit'?Number(a.dailyRentalRate):Number(a.dailyRentalRate)*q.days+carFee(a))<=q.budget.amount).map(a=>{
-  const busy=blocking.some(r=>(String(r.vehicleId||'')===String(a.id)||orphan.includes(r))&&dateOverlap(r,q));
-  const trips=transfers.filter(r=>r.logisticsVehicleId&&(r.serviceType==='transfer'||!r.serviceType)&&!['cotizacion','cancelada','cancelado','cancelled','canceled'].includes(norm(r.status)));
-  const transferBusy=trips.some(r=>(String(r.logisticsVehicleId)===String(a.id)||!assets.some(a=>String(a.id)===String(r.logisticsVehicleId)))&&transferOverlap(r,q));
-  return {...a,available:!busy&&!transferBusy,totalPrice:Math.round((Number(a.dailyRentalRate)*q.days+carFee(a))*100)/100};
+  const busy=blocking.some(r=>String(r.vehicleId||'')===String(a.id)&&dateOverlap(r,q));
+  const unknownBusy=unassigned.some(r=>dateOverlap(r,q));
+  const transferBusy=trips.some(r=>String(r.logisticsVehicleId)===String(a.id)&&transferOverlap(r,q));
+  return {...a,available:!busy&&!unknownBusy&&!transferBusy,availabilityUncertain:unknownBusy,totalPrice:Math.round((Number(a.dailyRentalRate)*q.days+carFee(a))*100)/100};
  }).sort((a,b)=>a.totalPrice-b.totalPrice||String(a.id).localeCompare(String(b.id)));
 }

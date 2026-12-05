@@ -1,3 +1,4 @@
+import {vehicleMatches} from './commercialPreferences.mjs';
 import {carCapacity} from '../catalog/vehicleCore.mjs';
 const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const dateOk=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
@@ -13,7 +14,14 @@ export function carRequest(data,now=new Date()){
  // Bill elapsed calendar days; the return date does not add another rental day.
  // Same-day rentals retain the one-day minimum. Hours still validate chronology.
  const days=Math.max(1,Math.round((Date.parse(endDate+'T00:00:00Z')-Date.parse(startDate+'T00:00:00Z'))/86400000));
- return {startDate,endDate,deliveryTime,returnTime,days,people:1};
+ const people=Number(data.carPassengers||data.people||1);
+ if(!Number.isInteger(people)||people<1||people>100)throw Error('Indícame una cantidad válida de pasajeros.');
+ const transmission=['automatic','manual','any'].includes(data.transmissionPreference)?data.transmissionPreference:'any';
+ const transmissionFallback=['automatic','manual'].includes(data.transmissionFallback)&&data.transmissionFallback!==transmission?data.transmissionFallback:'';
+ const modelPreference=typeof data.modelPreference==='string'?data.modelPreference.slice(0,60):'';
+ const travelRequest=data.travelRequest===true,travelDestination=travelRequest?String(data.travelDestination||'').slice(0,80):'';
+ const b=data.carBudget,budget=!travelRequest&&b?.currency==='EUR'&&['unit','total'].includes(b.scope)&&Number.isFinite(b.amount)&&b.amount>0?b:null;
+ return {startDate,endDate,deliveryTime,returnTime,days,people,transmission,transmissionFallback,modelPreference,travelRequest,travelDestination,budget};
 }
 export const rentable=a=>(a.operationalRole||'rental')==='rental'&&a.rentable!==false&&a.commercialCalendarVisible!==false&&a.active!==false;
 export const carFee=a=>Number(a.washVacuumFee??a.vehicleWashVacuumFee??a.lavadoAspirado??0);
@@ -30,7 +38,7 @@ function transferOverlap(r,q){
 export function carRows(assets,records,transfers,q){
  const blocking=records.filter(r=>!released(r));
  const orphan=blocking.filter(r=>!assets.some(a=>String(a.id)===String(r.vehicleId||'')));
- return assets.filter(rentable).filter(a=>carCapacity(a)>=q.people).map(a=>{
+ return assets.filter(rentable).filter(a=>carCapacity(a)>=q.people&&vehicleMatches(a,q)).filter(a=>!q.budget||(q.budget.scope==='unit'?Number(a.dailyRentalRate):Number(a.dailyRentalRate)*q.days+carFee(a))<=q.budget.amount).map(a=>{
   const busy=blocking.some(r=>(String(r.vehicleId||'')===String(a.id)||orphan.includes(r))&&dateOverlap(r,q));
   const trips=transfers.filter(r=>r.logisticsVehicleId&&(r.serviceType==='transfer'||!r.serviceType)&&!['cotizacion','cancelada','cancelado','cancelled','canceled'].includes(norm(r.status)));
   const transferBusy=trips.some(r=>(String(r.logisticsVehicleId)===String(a.id)||!assets.some(a=>String(a.id)===String(r.logisticsVehicleId)))&&transferOverlap(r,q));

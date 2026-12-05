@@ -71,14 +71,16 @@ export function catalogItem(asset, price, photos) {
   if (!profile.capacity) throw new Error(`Indica la capacidad de ${asset.name || 'el alojamiento'} en sus detalles.`);
   return {id:catalogText(asset.id,160),name:catalogText(asset.name,160) || 'Alojamiento',finalPrice,...profile,coverUrl:catalogHttps(asset.photos?.[0]?.thumbnailUrl || asset.coverUrl),photos:photos.map(catalogHttps).filter(Boolean).slice(0,9)};
 }
-export function catalogSnapshot({query,currency,contactPhone,items,assetType='lodging'}) {
+export function catalogSnapshot({query,currency,contactPhone,items,assetType='lodging',quotePending=false,travelDestination=''}) {
   const cars=assetType==='cars';
+  const travel=cars&&quotePending===true;
+  if(items.some(item=>travel?(item.quotePending!==true||item.finalPrice!==null):(item.quotePending===true||catalogPrice(item.finalPrice)===null)))throw new Error('Precio o modo de cotización inválido.');
   const dates = cars ? carCatalogQuery(query) : catalogQuery(query);
   if(items.some(item=>(item.assetType==='cars')!==cars))throw new Error('No mezcles alojamientos y vehículos en el mismo catálogo.');
   if (!['USD','EUR','VES'].includes(currency)) throw new Error('Selecciona la moneda del catálogo.');
   if (!items.length || items.length > CATALOG_LIMIT) throw new Error(`Selecciona entre 1 y ${CATALOG_LIMIT} ${cars?'vehículos':'alojamientos'}.`);
   if (items.some(item=>item.capacity < dates.people)) throw new Error('Una opción no tiene capacidad para todos los huéspedes.');
-  return {schemaVersion:cars?2:1,...(cars?{assetType:'cars'}:{}),published:true,createdAt:new Date().toISOString(),dates,currency,contactPhone:String(contactPhone || '').replace(/\D/g,'').slice(0,15),items};
+  return {schemaVersion:cars?2:1,...(cars?{assetType:'cars'}:{}),published:true,createdAt:new Date().toISOString(),...(travel?{quotePending:true,travelDestination:catalogText(travelDestination,80)}:{}),dates,currency,contactPhone:String(contactPhone || '').replace(/\D/g,'').slice(0,15),items};
 }
 export function catalogToken() { return Array.from(crypto.getRandomValues(new Uint8Array(18)),n=>n.toString(16).padStart(2,'0')).join(''); }
 export function catalogLink(token, origin = window.location.href) { const url = new URL(origin); url.search='';url.hash='';url.searchParams.set('catalogo',token);return url.href; }

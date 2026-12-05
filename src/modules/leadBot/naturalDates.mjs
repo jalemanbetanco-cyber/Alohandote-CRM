@@ -65,8 +65,14 @@ function timeTokens(text){
   if(suffix==='medianoche')h=0;
   tokens.push({index:m.index,end:m.index+m[0].length,value:h>=0&&h<24&&min>=0&&min<60?`${pad(h)}:${pad(min)}`:'',ambiguous});
  };
+ // Consume the complete noon/midnight expression before numeric and standalone tokens.
+ // "12 del mediodía" is one time, not a bare 12 plus a second time "mediodía".
+ const occupied=m=>tokens.some(t=>m.index<t.end&&m.index+m[0].length>t.index);
+ for(const m of text.matchAll(/\b(?:12(?::00)?|doce)\s+(?:(?:del|de(?:\s+la|\s+el)?|al)\s+)?(medio\s*dia|media\s*noche)\b/g)){
+  put(m,m[1].replace(/\s/g,'')==='mediodia'?12:0,0,'');
+ }
  const explicit=/\b(\d{1,2})(?::(\d{2}))\s*(a\s*\.?\s*m\.?|p\s*\.?\s*m\.?|(?:de|por)\s+la\s+(?:manana|tarde|noche))?|\b(\d{1,2})\s*(a\s*\.?\s*m\.?|p\s*\.?\s*m\.?|(?:de|por)\s+la\s+(?:manana|tarde|noche))\b/g;
- for(const m of text.matchAll(explicit)){let suffix=m[3]||m[5]||'';if(suffix.includes('manana'))suffix='am';else if(suffix.includes('noche')&&Number(m[1]||m[4])===12)suffix='medianoche';else if(suffix.includes('tarde')||suffix.includes('noche'))suffix='pm';put(m,Number(m[1]||m[4]),Number(m[2]||0),suffix);}
+ for(const m of text.matchAll(explicit)){if(occupied(m))continue;let suffix=m[3]||m[5]||'';if(suffix.includes('manana'))suffix='am';else if(suffix.includes('noche')&&Number(m[1]||m[4])===12)suffix='medianoche';else if(suffix.includes('tarde')||suffix.includes('noche'))suffix='pm';put(m,Number(m[1]||m[4]),Number(m[2]||0),suffix);}
  for(const m of text.matchAll(/\b(mediodia|medianoche)\b/g))if(!tokens.some(t=>m.index<t.end&&m.index+m[0].length>t.index))put(m,m[1]==='mediodia'?12:0,0,'');
  for(const m of text.matchAll(/\b(?:a\s+las?|alas?)\s+(\d{1,2})(?:\s+(y\s+media|y\s+cuarto))?\b/g))if(!tokens.some(t=>m.index<t.end&&m.index+m[0].length>t.index))put(m,Number(m[1]),m[2]?.includes('media')?30:m[2]?15:0,'',Number(m[1])<=12);
  return tokens.sort((a,b)=>a.index-b.index);

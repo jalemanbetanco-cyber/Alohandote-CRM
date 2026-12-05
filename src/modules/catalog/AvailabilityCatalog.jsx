@@ -148,7 +148,7 @@ export function AvailabilityCatalogBuilder({assets,query,onSaveAsset,canEditDeta
   function ensureAvailable(ids,dates){
     const latest=current.current;
     if(!alive.current)throw new Error('La consulta se cerró. Vuelve a generar el catálogo desde la disponibilidad actual.');
-    if(latest.query.startDate!==dates.startDate || latest.query.endDate!==dates.endDate || Number(latest.query.people)!==Number(dates.people) || ids.some(id=>!latest.assets.some(a=>String(a.id)===id)))throw new Error('La disponibilidad cambió mientras preparabas el catálogo. Revisa la consulta y vuelve a generarlo.');
+    if(latest.query.startDate!==dates.startDate || latest.query.endDate!==dates.endDate || Number(latest.query.people)!==Number(dates.people) || (cars&&(latest.query.deliveryTime!==dates.deliveryTime||latest.query.returnTime!==dates.returnTime)) || ids.some(id=>!latest.assets.some(a=>String(a.id)===id)))throw new Error('La disponibilidad cambió mientras preparabas el catálogo. Revisa la consulta y vuelve a generarlo.');
   }
   async function generate(){
     if(lock.current)return;setError('');setNotice('');
@@ -172,6 +172,7 @@ export function AvailabilityCatalogBuilder({assets,query,onSaveAsset,canEditDeta
       });
       ensureAvailable(ids,dates);
       const snapshot=catalogSnapshot({query:dates,currency,contactPhone:phone,items,assetType}),token=catalogToken();
+      if(cars&&/^([01]\d|2[0-3]):[0-5]\d$/.test(dates.deliveryTime||'')&&/^([01]\d|2[0-3]):[0-5]\d$/.test(dates.returnTime||''))snapshot.botTiming={deliveryTime:dates.deliveryTime,returnTime:dates.returnTime};
       if(new TextEncoder().encode(JSON.stringify(snapshot)).length>800000)throw new Error('El catálogo supera el tamaño permitido. Selecciona menos alojamientos.');
       setBusy('Generando enlace…');
       await setDoc(doc(db,CATALOG_COLLECTION,token),snapshot);
@@ -186,7 +187,7 @@ export function AvailabilityCatalogBuilder({assets,query,onSaveAsset,canEditDeta
   }
   const shareText=published ? catalogShareMessage(published.catalog,published.url) : '';
   return <section className="ac-builder" aria-label={cars?'Catálogo de vehículos disponibles':'Catálogo de alojamientos disponibles'}><div className="ac-builder-heading"><div><span className="ac-eyebrow">PARA COMPARTIR CON TU CLIENTE</span><h3>{cars?'Un enlace, tus mejores vehículos':'Un enlace, tus mejores opciones'}</h3><p>Selecciona {cars?'vehículos':'alojamientos'} y ajusta el precio final de esta propuesta.</p></div><button type="button" className="ac-button ac-primary" onClick={()=>setOpen(!open)} aria-expanded={open}>{open?'Cerrar catálogo':cars?'Crear catálogo de vehículos':'Crear catálogo para WhatsApp'}</button></div>
-    {open && <div className="ac-builder-content"><p className="ac-quiet">{catalogDate(query.startDate)} → {catalogDate(query.endDate)} · {cars?query.rentalDays:query.nights} {cars?'día(s)':'noche(s)'} · {query.people} {cars?'pasajero(s)':'huésped(es)'}. Los precios editados aquí no cambian las tarifas del activo.</p>
+    {open && <div className="ac-builder-content"><p className="ac-quiet">{catalogDate(query.startDate)} {cars?query.deliveryTime:''} → {catalogDate(query.endDate)} {cars?query.returnTime:''} · {cars?query.rentalDays:query.nights} {cars?'día(s)':'noche(s)'} · {query.people} {cars?'pasajero(s)':'huésped(es)'}. Los precios editados aquí no cambian las tarifas del activo.</p>
       <fieldset disabled={Boolean(busy)}><div className="ac-toolbar"><label>Moneda de los precios<select value={currency} onChange={e=>{setCurrency(e.target.value);setPrices(Object.fromEntries(assets.map(asset=>[asset.id,''])));invalid();}}><option value="USD">USD</option><option value="EUR">EUR (€)</option><option value="VES">Bolívares (Bs)</option></select><small>Al cambiarla se limpian los montos para que ingreses el precio en la nueva moneda.</small></label><div className="ac-contact-settings"><label>WhatsApp de contacto<input type="tel" inputMode="tel" autoComplete="tel" maxLength={20} value={phone} onChange={e=>{setPhone(e.target.value);invalid();}}/></label><button type="button" className="ac-button" onClick={rememberPhone}>Guardar como predeterminado</button><small>Con código de país. Puedes cambiarlo para cada propuesta; al guardarlo se recuerda para tu usuario en este navegador.</small></div></div>
       <div className="ac-selection-tools"><strong>{selected.length} {cars?'vehículo(s) seleccionado(s)':'alojamiento(s) seleccionado(s)'} · máximo {CATALOG_LIMIT}</strong><button type="button" onClick={()=>{setChosen(new Set(assets.slice(0,CATALOG_LIMIT).map(a=>String(a.id))));invalid();}}>Seleccionar {assets.length>CATALOG_LIMIT?`primeros ${CATALOG_LIMIT}`:'todos'}</button><button type="button" onClick={()=>{setChosen(new Set());invalid();}}>Quitar todos</button></div>
       <div className="ac-builder-list">{enriched.map(asset=>{

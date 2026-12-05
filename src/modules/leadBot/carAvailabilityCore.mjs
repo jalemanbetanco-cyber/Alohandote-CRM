@@ -1,3 +1,4 @@
+import {vehicleSchedule} from './rentalIntervals.mjs';
 import {vehicleMatches} from './commercialPreferences.mjs';
 import {carCapacity} from '../catalog/vehicleCore.mjs';
 const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
@@ -28,26 +29,9 @@ export function carRequest(data,now=new Date()){
 }
 export const rentable=a=>(a.operationalRole||'rental')==='rental'&&a.rentable!==false&&a.commercialCalendarVisible!==false&&a.active!==false;
 export const carFee=a=>Number(a.washVacuumFee??a.vehicleWashVacuumFee??a.lavadoAspirado??0);
-const released=r=>['cancelled','canceled','cancelada','cancelado','anulada','anulado','anulada / devolucion','anulacion','devolucion'].includes(norm(r.status))||!!(r.cancelledAt||r.refundAt||r.receivableClosed||r.calendarReleased||r.cancellationType==='annulment_refund');
-function dateOverlap(r,q){const start=String(r.startDate||r.deliveryDate||'').slice(0,10),end=String(r.endDate||r.returnDate||start).slice(0,10);if(!dateOk(start)||!dateOk(end)||end<start)return true;return start<=q.endDate&&end>=q.startDate;}
-function transferOverlap(r,q){
- const rawStart=String(r.startDateTime||''),rawEnd=String(r.endDateTime||'');
- const parse=value=>Date.parse(value+(/(?:Z|[+-]\d\d:\d\d)$/.test(value)?'':'-04:00'));
- const start=parse(rawStart),end=parse(rawEnd);
- // An unspecified end time cannot establish a safe gap: reserve that whole date.
- if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start){const day=rawStart.slice(0,10);return !dateOk(day)||(day>=q.startDate&&day<=q.endDate);}
- return start<carTimestamp(q.endDate,q.returnTime)&&end>carTimestamp(q.startDate,q.deliveryTime);
-}
 export function carRows(assets,records,transfers,q,{isNonBlockingShortMaintenance=()=>false}={}){
- // Match the same vehicle identity and daily rental interval as the CRM.
- // A missing vehicle ID is still ambiguous and cannot establish safe availability.
- const blocking=records.filter(r=>!released(r)&&!(['maintenance','mantenimiento','correctivo','preventivo'].includes(norm(r.status))&&isNonBlockingShortMaintenance(r)));
- const unassigned=blocking.filter(r=>!String(r.vehicleId||'').trim());
- const trips=transfers.filter(r=>r.logisticsVehicleId&&(r.serviceType==='transfer'||!r.serviceType)&&!['cotizacion','cancelada','cancelado','cancelled','canceled'].includes(norm(r.status)));
  return assets.filter(rentable).filter(a=>carCapacity(a)>=q.people&&vehicleMatches(a,q)).filter(a=>!q.budget||(q.budget.scope==='unit'?Number(a.dailyRentalRate):Number(a.dailyRentalRate)*q.days+carFee(a))<=q.budget.amount).map(a=>{
-  const busy=blocking.some(r=>String(r.vehicleId||'')===String(a.id)&&dateOverlap(r,q));
-  const unknownBusy=unassigned.some(r=>dateOverlap(r,q));
-  const transferBusy=trips.some(r=>String(r.logisticsVehicleId)===String(a.id)&&transferOverlap(r,q));
-  return {...a,available:!busy&&!unknownBusy&&!transferBusy,availabilityUncertain:unknownBusy,totalPrice:Math.round((Number(a.dailyRentalRate)*q.days+carFee(a))*100)/100};
+  const schedule=vehicleSchedule(a.id,records,transfers,q,{isNonBlockingShortMaintenance});
+  return {...a,available:schedule.available,availabilityUncertain:schedule.uncertain,totalPrice:Math.round((Number(a.dailyRentalRate)*q.days+carFee(a))*100)/100};
  }).sort((a,b)=>a.totalPrice-b.totalPrice||String(a.id).localeCompare(String(b.id)));
 }

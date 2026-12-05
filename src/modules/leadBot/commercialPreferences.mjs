@@ -77,12 +77,19 @@ export function carPassengerCount(text,prior=null){
 export function safeBudget(text,currency,prior=null){
  const n=String(text||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
  if(/\b(?:sin limite de presupuesto|no importa el precio|cualquier precio)\b/.test(n))return null;
- const m=n.match(/(?:^\s*|hasta|maximo(?: de)?|no mas de|presupuesto(?: de)?|menos de)\s*(?:(€|usd|eur|us\$|\$)\s*)?(\d+(?:[.,]\d{1,2})?)\s*(€|euros?|eur|usd|dolares?|us\$|\$)?\s*(por dia|al dia|diarios?|por noche|cada noche|la noche|en total|total)?/);
- if(!m)return prior;
- const unit=m[1]||m[3]||'',value=Number(m[2].replace(',','.'));
- const curr=/€|eur|euro/.test(unit)?'EUR':/usd|dolar|\$/.test(unit)?'USD':'';
- const scope=m[4]&&/dia|noche|diario/.test(m[4])?'unit':m[4]?'total':null;
- return curr===currency&&scope&&Number.isFinite(value)&&value>0?{amount:value,scope,currency:curr}:prior;
+ // Accept natural statements as well as a bare amount in response to a budget question.
+ // Require both currency and scope; an unrelated date or amount cannot become a budget.
+ const pattern=/(?:^\s*|\b(?:hasta|maximo(?:\s+de)?|no\s+mas\s+de|(?:mi\s+)?presupuesto(?:\s+(?:es|seria|esta|ronda))?(?:\s+(?:de|en))?|menos\s+de|puedo\s+pagar(?:\s+hasta)?|dispongo\s+de|tengo\s+un\s+presupuesto(?:\s+de)?)\s*[:=]?)\s*(?:(€|usd|eur|us\$|\$)\s*)?(\d+(?:[.,]\d{1,2})?)\s*(€|euros?|eur|usd|dolares?|us\$|\$)?\s*(por\s+dia|al\s+dia|diarios?|por\s+noche|cada\s+noche|la\s+noche|en\s+total|total|por\s+toda\s+la\s+estadia|por\s+todo\s+el\s+alquiler)\b/g;
+ const values=[];
+ for(const m of n.matchAll(pattern)){
+  const unit=m[1]||m[3]||'',value=Number(m[2].replace(',','.'));
+  const curr=/€|eur|euro/.test(unit)?'EUR':/usd|dolar|\$/.test(unit)?'USD':'';
+  const scope=/dia|noche|diario/.test(m[4])?'unit':'total';
+  if(curr===currency&&Number.isFinite(value)&&value>0)values.push({amount:value,scope,currency:curr});
+ }
+ if(!values.length)return prior;
+ if(values.some(v=>v.amount!==values[0].amount||v.scope!==values[0].scope))return prior;
+ return values[0];
 }
 export function lodgingPreferences(text,prior={}){
  const n=norm(text),p={...prior};

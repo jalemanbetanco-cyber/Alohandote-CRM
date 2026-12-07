@@ -326,6 +326,16 @@ export function stepSession(previous,input,options={}){
   return end('Para consultar con los datos correctos, responde *Sí* para confirmarlos o *No* para corregirlos.');
  }
  if(['options_sent','options_empty'].includes(s.stage)){
+  if(key==='lodging'&&/\b(?:somos|seremos|seriamos|al final somos|ahora somos|en total somos|para)\s+(?:\d{1,2}|un|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\b/.test(n)&&(/\b(?:personas|huespedes|adultos|ninos)\b/.test(n)||/^(?:al final |ahora )?(?:somos|seremos|seriamos)\s+(?:\d{1,2}|un|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)[.! ]*$/.test(n))){
+   const groupText=/^(?:al final |ahora )?(?:somos|seremos|seriamos)\s+(?:\d{1,2}|un|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)[.! ]*$/.test(n)?n.replace(/[.! ]+$/,'')+' personas':text;
+   if(saveLodgingGuests(s,m,groupText,{embedded:true})){
+    delete s.data.availabilityProposal;delete s.data.chosenOption;delete s.data.selectionMessage;
+    const dates=parseLodgingDates(text,{now:options.now||new Date(),previous:s.data});
+    if(dates.recognized){if(dates.error){s.stage='lodging_correct';return end(dates.error);}saveLodgingDates(s,m,dates.data);}
+    return next();
+   }
+  }
+
   if(/^(?:otras fechas|otra fecha|cambiar fechas|quiero cambiar las fechas)[.!]?$/.test(n)){
    delete s.data.availabilityProposal;delete s.data.chosenOption;delete s.data.selectionMessage;
    if(key==='car'&&carEnabled){

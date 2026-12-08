@@ -37,3 +37,35 @@ test('lead summary is not reservation',()=>{const f=finish(validating(),result()
 test('normal search unaffected',()=>assert.equal(finish(session(),result(),now),null));
 test('mixed question selection',()=>assert.equal(d(session(),'Me interesa el Saipa automático. ¿Cuánto tengo que pagar para reservar?').item.id,'a'));
 test('lodging selection',()=>{const s=session();s.serviceKey='lodging';s.data.availabilityProposal={...proposal,items:[{id:'v',name:'Res. Vistamar',finalPrice:145}],currency:'USD'};s.serviceCatalogs={lodging:{url,expiresAt:proposal.expiresAt}};assert.equal(d(s,'Me interesa el Vistamar').item.id,'v');});
+test('CP110: actual catalog label with AT abbreviation',()=>{
+ const s=session();s.data.availabilityProposal={...proposal,items:[{id:'a',name:'Saipa Quick #3 - AT, Gris oscuro',finalPrice:190},{id:'b',name:'Dongfeng S30 AT',finalPrice:190}]};
+ assert.equal(d(s,'Me interesa el Saipa automático.').item.id,'a');
+});
+test('CP110: transmission stored separately, not in commercial name',()=>{
+ const s=session();s.data.availabilityProposal={...proposal,items:[{id:'a',name:'Saipa Quick #3 - Gris oscuro',finalPrice:190},{id:'b',name:'Saipa Quick #1 - Plateado',finalPrice:160}]};
+ const meta=[{id:'a',brand:'Saipa',model:'Quick',transmission:'Automática'},{id:'b',brand:'Saipa',model:'Quick',transmission:'Sincrónica'}];
+ const selected=decide(s,{text:'Me interesa el Saipa automático.',type:'text'},now,null,'car',meta);
+ assert.equal(selected.item.id,'a');
+ const next=apply(s,selected,now);assert.match(next.reply,/nombre/);assert.equal(next.availability,undefined);
+ assert.equal(d(next.session,'A nombre de Carlos Rodríguez.').kind,'validate');
+});
+test('CP110: no false automatic match from manual metadata',()=>{
+ const s=session();s.data.availabilityProposal={...proposal,items:[{id:'a',name:'Saipa Quick #3 Gris oscuro',finalPrice:190}]};
+ assert.equal(decide(s,{text:'Me interesa el Saipa automático'},now,{catalogSelection:{id:'a',url,service:'car'}},'car',[{id:'a',transmission:'Manual'}]),null);
+});
+test('two automatic Saipas require clarification',()=>{
+ const s=session();s.data.availabilityProposal={...proposal,items:[{id:'a',name:'Saipa Quick #3 AT',finalPrice:190},{id:'b',name:'Saipa Quick #4 AT',finalPrice:190}]};
+ const pick=d(s,'Me interesa el Saipa automático');assert.equal(pick.kind,'clarify');
+ const next=apply(s,pick,now);next.session.commercialInfoContext=next.info;
+ assert.equal(d(next.session,'2').item.id,'b');
+});
+test('metadata comes exclusively from exact previously sent catalogue',async()=>{
+ const {readSelectionMetadata}=await import('../lib/lead-bot/conversion.mjs');
+ const s=session();const db={collection(name){assert.equal(name,'publicAvailabilityCatalogs');return {doc(id){assert.equal(id,'a'.repeat(36));return {async get(){return {data:()=>({published:true,assetType:'cars',expiresAt:new Date(now+60000).toISOString(),items:[{id:'a',transmission:'Automática'},{id:'not-in-proposal',transmission:'Manual'}]})}}}}}}};
+ const metadata=await readSelectionMetadata(db,s,{text:'Me interesa el Saipa automático'},now,{mode:'auto',origin:'https://alohandote-guias.vercel.app/'});
+ assert.deepEqual(metadata.map(x=>x.id),['a']);
+});
+test('metadata cannot be fetched from untrusted origin',async()=>{
+ const {readSelectionMetadata}=await import('../lib/lead-bot/conversion.mjs');
+ assert.deepEqual(await readSelectionMetadata({collection(){throw Error('unexpected')}},session(),{text:'Me interesa el Saipa automático'},now,{mode:'auto',origin:'https://invalid.example'}),[]);
+});

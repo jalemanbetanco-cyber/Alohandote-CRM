@@ -1,3 +1,4 @@
+import {readCatalogQuality} from '../lib/lead-bot/catalogQuality.mjs';
 import {availabilityAdmin} from '../lib/lead-bot/availability.mjs';
 import {readAudience,audienceAction} from '../lib/lead-bot/audience.mjs';
 import {readContent,writeContent} from '../lib/lead-bot/content.mjs';
@@ -13,7 +14,7 @@ async function handler(request){
    const rows=await db.collection('leadBotSessions').orderBy('updatedAt','desc').limit(20).get();
    const config=botConfiguration();
    const questions=await db.collection('leadBotAudit').where('status','==','pending').limit(100).get();
-   return response({audience:await readAudience(db),questions:questions.docs.filter(d=>d.data().status==='pending').map(d=>({id:d.id,question:d.data().question,module:d.data().module||'car'})),content:await readContent(db),config:{enabled:config.enabled,live:config.live,missing:config.missing},sessions:rows.docs.map(doc=>{const d=doc.data();return {id:doc.id,phone:d.phone||'',name:d.data?.customerName||d.profileName||'',mode:d.mode||'bot',stage:d.stage||'service',updatedAt:d.updatedAt||0,data:d.data||{},lastError:d.lastError||'',audienceReason:d.audienceReason||'',lastMessage:d.lastMessage||'',lastAgentReply:d.lastAgentReply||'',leadId:d.leadId||'',pendingQuestion:d.pendingQuestion||''};})});
+   return response({quality:await readCatalogQuality(db).catch(()=>null),audience:await readAudience(db),questions:questions.docs.filter(d=>d.data().status==='pending').map(d=>({id:d.id,question:d.data().question,module:d.data().module||'car'})),content:await readContent(db),config:{enabled:config.enabled,live:config.live,missing:config.missing},sessions:rows.docs.map(doc=>{const d=doc.data();return {id:doc.id,phone:d.phone||'',name:d.data?.customerName||d.profileName||'',mode:d.mode||'bot',stage:d.stage||'service',updatedAt:d.updatedAt||0,data:d.data||{},lastError:d.lastError||'',audienceReason:d.audienceReason||'',lastMessage:d.lastMessage||'',lastAgentReply:d.lastAgentReply||'',leadId:d.leadId||'',pendingQuestion:d.pendingQuestion||'',serviceCatalogs:d.serviceCatalogs||{}};})});
   }
   if(request.method!=='POST')return response({error:'Método no permitido.'},405);
   if(Number(request.headers.get('content-length')||0)>200000)return response({error:'Contenido demasiado grande.'},413);

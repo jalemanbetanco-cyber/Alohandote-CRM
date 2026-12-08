@@ -36,9 +36,9 @@ async function handler(request){
    if(process.env.BOT_LIVE!=='true'&&!phones.includes(session.data()?.phone))return response({error:'Este teléfono no está autorizado en modo de prueba.'},403);
    await drain(db,body.sessionId,{faq:JSON.parse(process.env.BOT_FAQ_JSON||'{}')});return response({ok:true});
   }
-  await db.runTransaction(async tx=>{const snap=await tx.get(target);if(!snap.exists)throw new Error('missing-session');const current=snap.data();if(current.leaseUntil>Date.now())throw new Error('busy');
+  await db.runTransaction(async tx=>{const snap=await tx.get(target);if(!snap.exists)throw new Error('missing-session');const current=snap.data();if(body.action!=='pause'&&current.leaseUntil>Date.now())throw new Error('busy');
    const now=Date.now();
-   const patch=body.action==='pause'?{mode:'human',automationOverride:false,lastHumanAt:now,updatedAt:now}: {...freshSession(),automationOverride:true,audienceReason:'Bot activado manualmente',serviceKey:'',flowSchema:3,lastHumanAt:0,leadId:'',cycle:Number(current.cycle||1)+1,updatedAt:now,lastError:'',pendingQuestion:''};
+   const patch=body.action==='pause'?{mode:'human',stage:'human',automationOverride:false,lastHumanAt:now,humanPauseAt:now,humanPauseReason:'manual-lock',selectionFollowupAt:0,complementaryOffer:null,updatedAt:now}: {...freshSession(),automationOverride:true,audienceReason:'Bot activado manualmente',serviceKey:'',flowSchema:3,lastHumanAt:0,lastAgentAt:0,humanPauseAt:0,humanPauseReason:'',selectionFollowupAt:0,complementaryOffer:null,commercialInfoContext:null,commercialFactSubject:null,leadId:'',cycle:Number(current.cycle||1)+1,updatedAt:now,lastError:'',pendingQuestion:''};
    // update evita que se fusionen datos de la solicitud anterior al reiniciar.
    tx.update(target,patch);
    tx.set(db.collection('leadBotAudit').doc(),{sessionId:body.sessionId,action:body.action,actorUid:uid,at:now,previousMode:current.mode||'bot'});

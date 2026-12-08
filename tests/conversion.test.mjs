@@ -69,3 +69,28 @@ test('metadata cannot be fetched from untrusted origin',async()=>{
  const {readSelectionMetadata}=await import('../lib/lead-bot/conversion.mjs');
  assert.deepEqual(await readSelectionMetadata({collection(){throw Error('unexpected')}},session(),{text:'Me interesa el Saipa automático'},now,{mode:'auto',origin:'https://invalid.example'}),[]);
 });
+test('CP110 V2: after fallback search, preserve selection instead of ending at catalogue',async()=>{
+ const {followThroughSelection}=await import('../lib/lead-bot/conversion.mjs');
+ const s=session();s.serviceCatalogs={};s.stage='availability_search';
+ const p={...proposal,query:{...proposal.query,transmission:'automatic'},items:[{id:'a',name:'Saipa Quick #3 Gris oscuro',finalPrice:190},{id:'b',name:'Dongfeng S30',finalPrice:190}]};
+ const reference={url:p.url,expiresAt:p.expiresAt};
+ const next=await followThroughSelection({}, {session:s,event:{text:'Me interesa el Saipa automático.'},resolved:result(p),reference,now,explicitService:'car',policy:{mode:'auto',origin:'https://alohandote-guias.vercel.app/'}});
+ assert.match(next.reply,/nombre/);assert.equal(next.session.data.conversion.id,'a');
+ assert.equal(d(next.session,'A nombre de Carlos Rodríguez.').kind,'validate');
+});
+test('CP110 V2: unknown model does not select unrelated car',async()=>{
+ const {followThroughSelection}=await import('../lib/lead-bot/conversion.mjs');
+ const s=session();const p={...proposal,items:[{id:'b',name:'Dongfeng S30 AT',finalPrice:190}]};
+ const next=await followThroughSelection({}, {session:s,event:{text:'Me interesa el Saipa automático.'},resolved:result(p),reference:{url:p.url,expiresAt:p.expiresAt},now,explicitService:'car'});
+ assert.match(next.reply,/No pude identificar/);assert.equal(next.session.data.conversion,null);
+});
+test('CP110 V2: no catalogue, no closing',async()=>{
+ const {followThroughSelection}=await import('../lib/lead-bot/conversion.mjs');
+ assert.equal(await followThroughSelection({}, {session:session(),event:{text:'Me interesa el Saipa automático.'},resolved:{mode:'human'},reference:null,now}),null);
+});
+test('CP110 V2: new dates and cross-service requests keep normal path',async()=>{
+ const {isSelectionFollowThrough}=await import('../lib/lead-bot/conversion.mjs');
+ assert.equal(isSelectionFollowThrough({text:'Me interesa el Saipa automático del 17 al 19'},'car','car'),false);
+ assert.equal(isSelectionFollowThrough({text:'Me interesa el apartamento'},'car','lodging'),false);
+ assert.equal(isSelectionFollowThrough({text:'Me interesa el Saipa automático. ¿Tiene aire?'},'car','car'),false);
+});

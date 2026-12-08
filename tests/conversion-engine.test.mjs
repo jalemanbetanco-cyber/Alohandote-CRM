@@ -53,10 +53,12 @@ test('CP110/111: full drain preserves explicit selection after ordinary filtered
  assert.equal(map.get(state).data.conversion.status,'awaiting-name');
  assert.equal(map.get(state).serviceCatalogs.car.url,url);
  assert.match(sent.at(-1),/nombre/);
+ assert.equal(sent.length,1);assert.match(sent[0],/catalogo=/);
  inbound('two','A nombre de Carlos Rodríguez.');
  await drain(db,'s',opts);
  assert.equal(map.get(state).data.conversion.status,'quote-ready');
  assert.equal(map.get(state).mode,'human');
  assert.match(sent.at(-1),/Carlos Rodríguez/);
+ assert.equal(sent.length,2);assert.doesNotMatch(sent.at(-1),/catalogo=/);assert.match(sent.at(-1),/190 €/);
  }finally{await rm(dir,{recursive:true,force:true});}
 });

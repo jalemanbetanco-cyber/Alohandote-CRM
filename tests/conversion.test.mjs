@@ -82,7 +82,7 @@ test('CP110 V2: unknown model does not select unrelated car',async()=>{
  const {followThroughSelection}=await import('../lib/lead-bot/conversion.mjs');
  const s=session();const p={...proposal,items:[{id:'b',name:'Dongfeng S30 AT',finalPrice:190}]};
  const next=await followThroughSelection({}, {session:s,event:{text:'Me interesa el Saipa automático.'},resolved:result(p),reference:{url:p.url,expiresAt:p.expiresAt},now,explicitService:'car'});
- assert.match(next.reply,/No pude identificar/);assert.equal(next.session.data.conversion,null);
+ assert.match(next.reply,/no aparece entre las opciones disponibles/);assert.equal(next.session.data.conversion,null);
 });
 test('CP110 V2: no catalogue, no closing',async()=>{
  const {followThroughSelection}=await import('../lib/lead-bot/conversion.mjs');
@@ -93,4 +93,33 @@ test('CP110 V2: new dates and cross-service requests keep normal path',async()=>
  assert.equal(isSelectionFollowThrough({text:'Me interesa el Saipa automático del 17 al 19'},'car','car'),false);
  assert.equal(isSelectionFollowThrough({text:'Me interesa el apartamento'},'car','lodging'),false);
  assert.equal(isSelectionFollowThrough({text:'Me interesa el Saipa automático. ¿Tiene aire?'},'car','car'),false);
+});
+test('refinement: new alternatives arrive in one message with catalogue link',async()=>{
+ const {composeConversionMessages,followThroughSelection}=await import('../lib/lead-bot/conversion.mjs');
+ const p={...proposal,items:[{id:'b',name:'Dongfeng S30 Automático',finalPrice:190},{id:'c',name:'Dongfeng A60 Automático',finalPrice:190}]};
+ const reference={url:p.url,expiresAt:p.expiresAt},resolved={...result(p),messages:[{type:'text',text:'Encontré opciones. '+url+' Elige una opción.'}]};
+ const next=await followThroughSelection({}, {session:session(),event:{text:'Me interesa el Saipa automático.'},resolved,reference,now,explicitService:'car'});
+ const out=composeConversionMessages(resolved,{postSelection:next,reference});
+ assert.equal(out.messages.length,1);assert.match(out.messages[0].text,/no aparece entre las opciones/);assert.match(out.messages[0].text,/1\. Dongfeng S30/);assert.match(out.messages[0].text,/2\. Dongfeng A60/);assert.match(out.messages[0].text,/catalogo=/);assert.doesNotMatch(out.messages[0].text,/Elige una opción/);
+});
+test('refinement: verified closing sends confirmation only and cleans punctuation',async()=>{
+ const {composeConversionMessages}=await import('../lib/lead-bot/conversion.mjs');
+ const s=validating();s.data.conversion.name='Carlos Rodríguez.';
+ const f=finish(s,result(),now);
+ const out=composeConversionMessages({...result(),messages:[{type:'text',text:'Catálogo '+url}]},{closing:f,reference:{url}});
+ assert.equal(out.messages.length,1);assert.equal(out.internalRevalidation,true);assert.match(out.messages[0].text,/¡Gracias, Carlos Rodríguez!/);assert.doesNotMatch(out.messages[0].text,/catalogo=|según la consulta/);
+});
+test('refinement: changed availability still sends updated alternative catalogue',async()=>{
+ const {composeConversionMessages}=await import('../lib/lead-bot/conversion.mjs');
+ const p={...proposal,items:[items[1]]};const f=finish(validating(),result(p),now);
+ const out=composeConversionMessages({...result(p),messages:[{type:'text',text:'Catálogo '+url}]},{closing:f,reference:{url}});
+ assert.equal(out.internalRevalidation,false);assert.ok(out.messages.some(m=>m.text.includes(url)));
+});
+test('refinement: ordinary search and travel images are preserved',async()=>{
+ const {composeConversionMessages}=await import('../lib/lead-bot/conversion.mjs');
+ const messages=[{type:'image',url:'https://example.invalid/travel.png'},{type:'text',text:'Catálogo '+url}];
+ const ordinary=composeConversionMessages({messages},{reference:{url}});
+ assert.deepEqual(ordinary.messages,messages);
+ const updated=composeConversionMessages({messages},{postSelection:{reply:'¿Cuál prefieres?'},reference:{url}});
+ assert.equal(updated.messages[0],messages[0]);assert.match(updated.messages[1].text,/catalogo=/);
 });

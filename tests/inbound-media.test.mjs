@@ -34,7 +34,7 @@ test('401 download falls back to exact Kapso message mirror without leaking cred
   calls++;
   if(calls===1)return Response.json({id:e.media.id,url:'https://lookaside.fbsbx.com/file',mime_type:'audio/ogg'});
   if(calls===2){assert.deepEqual(opts.headers,{});return new Response('',{status:401});}
-  if(calls===3){assert.match(url,/platform\/v1\/whatsapp\/messages\/wamid/);assert.equal(opts.headers['X-API-Key'],'fake-kapso');return Response.json({data:{id:e.id,from:e.phone,type:'audio',audio:{id:e.media.id,mime_type:'audio/ogg'},kapso:{media_url:'https://media.kapso.ai/mirror'}}});}
+  if(calls===3){assert.match(url,/meta\/whatsapp\/v23.0\/1234\/messages\/wamid/);assert.equal(opts.headers['X-API-Key'],'fake-kapso');return Response.json({data:{id:e.id,from:e.phone,type:'audio',audio:{id:e.media.id,mime_type:'audio/ogg'},kapso:{media_url:'https://media.kapso.ai/mirror'}}});}
   if(calls===4)return new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'audio/ogg'}});
   return Response.json({text:'Necesito alquilar un vehículo'});
  });
@@ -44,4 +44,24 @@ test('mirror rejects another sender',async()=>{
  const e={...audio,id:'wamid.HBgLtest1234567'};let calls=0;
  const r=await run(e,async()=>{calls++;if(calls===1)return Response.json({id:e.media.id,url:'https://lookaside.fbsbx.com/file',mime_type:'audio/ogg'});if(calls===2)return new Response('',{status:401});return Response.json({data:{id:e.id,from:'56999999999',type:'audio',audio:{id:e.media.id},kapso:{media_url:'https://media.kapso.ai/mirror'}}});});
  assert.equal(r.status,'failed');assert.equal(calls,3);
+});
+
+test('signed Kapso download is preferred and uses token only',async()=>{
+ let n=0;
+ const r=await run(audio,async(url,opts)=>{
+  n++;
+  if(n===1)return Response.json({id:audio.media.id,url:'https://lookaside.fbsbx.com/file',download_url:'https://api.kapso.ai/meta/whatsapp/media_download?token=temporary',mime_type:'audio/ogg'});
+  if(n===2){assert.equal(url,'https://api.kapso.ai/meta/whatsapp/media_download?token=temporary');assert.deepEqual(opts.headers,{});assert.equal(opts.redirect,'error');return new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'application/octet-stream'}});}
+  return Response.json({text:'Necesito un vehículo'});
+ });
+ assert.equal(r.status,'text');assert.equal(n,3);
+});
+test('signed download rejects hostile host and missing token',async()=>{
+ for(const download_url of ['https://evil.test/meta/whatsapp/media_download?token=x','https://api.kapso.ai/meta/whatsapp/media_download','https://api.kapso.ai/other?token=x']){
+ let n=0;const r=await run(audio,async()=>{n++;return Response.json({id:audio.media.id,download_url,mime_type:'audio/ogg'});});assert.equal(r.status,'failed');assert.equal(n,1);
+ }
+});
+test('mirror network error logs exact stage',async()=>{
+ const e={...audio,id:'wamid.HBgLtest1234567'};let n=0;const old=console.warn,logs=[];console.warn=(...v)=>logs.push(v.join(' '));
+ try{const r=await run(e,async()=>{n++;if(n===1)return Response.json({id:e.media.id,url:'https://lookaside.fbsbx.com/file',mime_type:'audio/ogg'});if(n===2)return new Response('',{status:401});throw new TypeError('private url');});assert.equal(r.status,'failed');assert.match(logs.join(' '),/kapso-mirror/);assert.doesNotMatch(logs.join(' '),/private url/);}finally{console.warn=old;}
 });

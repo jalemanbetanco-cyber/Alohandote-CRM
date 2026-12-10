@@ -65,3 +65,14 @@ test('mirror network error logs exact stage',async()=>{
  const e={...audio,id:'wamid.HBgLtest1234567'};let n=0;const old=console.warn,logs=[];console.warn=(...v)=>logs.push(v.join(' '));
  try{const r=await run(e,async()=>{n++;if(n===1)return Response.json({id:e.media.id,url:'https://lookaside.fbsbx.com/file',mime_type:'audio/ogg'});if(n===2)return new Response('',{status:401});throw new TypeError('private url');});assert.equal(r.status,'failed');assert.match(logs.join(' '),/kapso-mirror/);assert.doesNotMatch(logs.join(' '),/private url/);}finally{console.warn=old;}
 });
+import {visualSelectionDecision} from '../lib/lead-bot/conversion.mjs';
+test('visual caption selects only exact unique item from delivered unexpired catalogue',()=>{
+ const now=Date.now(),url='https://alohandote-guias.vercel.app/?catalogo=abc',item={id:'s30',name:'Dongfeng S30 Automático'},session={mode:'bot',stage:'options_sent',serviceKey:'car',data:{availabilityProposal:{status:'sent-options',url,expiresAt:now+10000,items:[item]}},serviceCatalogs:{car:{url,expiresAt:now+10000}}},e={type:'image',text:'Quiero este'},result={status:'image',kind:'vehicle',label:item.name};
+ assert.deepEqual(visualSelectionDecision(session,e,result,now),{kind:'name',item});
+ for(const txt of ['', '¿Quiero este?','No quiero este','Quiero este para otras fechas','¿Cuánto cuesta?'])assert.equal(visualSelectionDecision(session,{...e,text:txt},result,now),null);
+ assert.equal(visualSelectionDecision(session,e,{...result,label:'Otro vehículo'},now),null);
+ assert.equal(visualSelectionDecision(session,e,result,now+20000),null);
+ assert.equal(visualSelectionDecision({...session,mode:'human'},e,result,now),null);
+ assert.equal(visualSelectionDecision({...session,serviceCatalogs:{}},e,result,now),null);
+ assert.equal(visualSelectionDecision({...session,data:{availabilityProposal:{...session.data.availabilityProposal,items:[item,{...item,id:'s30-2'}]}}},e,result,now).kind,'clarify');
+});

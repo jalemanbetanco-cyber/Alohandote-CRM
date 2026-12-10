@@ -80,7 +80,16 @@ test('visual caption selects only exact unique item from delivered unexpired cat
 test('short visual unit label matches full catalogue title without confusing #5 and #50',()=>{
  const now=Date.now(),url='https://alohandote-guias.vercel.app/?catalogo=abc',item={id:'q5',name:'Saipa quick #5 - Sincrónico, Negro'},other={id:'q50',name:'Saipa quick #50 - Sincrónico, Negro'},session={mode:'bot',stage:'options_sent',serviceKey:'car',data:{availabilityProposal:{status:'sent-options',url,expiresAt:now+10000,items:[item,other]}},serviceCatalogs:{car:{url,expiresAt:now+10000}}},e={type:'image',text:'Quiero este'},result={status:'image',kind:'vehicle',label:'Saipa quick #5'};
  assert.deepEqual(visualSelectionDecision(session,e,result,now),{kind:'name',item});
- for(const label of ['Saipa quick #6','Saipa quick #5 automático','Saipa quick #5 blanco','Saipa','Saipa quick'])assert.equal(visualSelectionDecision(session,e,{...result,label},now),null);
+ for(const label of ['Saipa quick #6','Saipa quick #5 automático','Saipa quick #5 blanco','Saipa'])assert.equal(visualSelectionDecision(session,e,{...result,label},now),null);
+ assert.equal(visualSelectionDecision(session,e,{...result,label:'Saipa quick'},now).kind,'clarify');
  const duplicate={id:'q5b',name:'Saipa Quick #5 - Automático, Blanco'};
+ assert.equal(visualSelectionDecision({...session,data:{availabilityProposal:{...session.data.availabilityProposal,items:[item,duplicate]}}},e,result,now).kind,'clarify');
+});
+
+test('A60 without fleet number matches only unique candidate or asks for exact unit',()=>{
+ const now=Date.now(),url='https://alohandote-guias.vercel.app/?catalogo=abc',item={id:'a3',name:'Dongfeng A60 #3 - Automático'},other={id:'s30',name:'Dongfeng S30 Automático'},duplicate={id:'a4',name:'Dongfeng A60 #4 - Automático'},session={mode:'bot',stage:'options_sent',serviceKey:'car',data:{availabilityProposal:{status:'sent-options',url,expiresAt:now+10000,items:[item,other]}},serviceCatalogs:{car:{url,expiresAt:now+10000}}},e={type:'image',text:'Quiero este'},result={status:'image',kind:'vehicle',label:'Dongfeng A60'};
+ assert.deepEqual(visualSelectionDecision(session,e,result,now),{kind:'name',item});
+ assert.equal(visualSelectionDecision(session,e,{...result,label:'Dongfeng A60 #4'},now),null);
+ assert.equal(visualSelectionDecision(session,e,{...result,label:'Dongfeng A60 sincrónico'},now),null);
  assert.equal(visualSelectionDecision({...session,data:{availabilityProposal:{...session.data.availabilityProposal,items:[item,duplicate]}}},e,result,now).kind,'clarify');
 });

@@ -27,3 +27,21 @@ test('oversized metadata fails before download',async()=>{let n=0;const r=await 
 test('application/ogg alias is accepted on download',async()=>{let calls=0;const r=await run(audio,async()=>{calls++;if(calls===1)return Response.json({id:audio.media.id,url:'https://media.kapso.ai/file',mime_type:'audio/ogg'});if(calls===2)return new Response(new Uint8Array([1,2]),{headers:{'content-type':'application/ogg'}});return Response.json({text:'Necesito un vehículo'});});assert.equal(r.status,'text');});
 test('explicit unavailable model falls back once',async()=>{let calls=0;const r=await run(audio,async(u,o)=>{calls++;if(calls===1)return Response.json({id:audio.media.id,url:'https://media.kapso.ai/file',mime_type:'audio/ogg'});if(calls===2)return new Response(new Uint8Array([1,2]),{headers:{'content-type':'audio/ogg'}});if(calls===3)return Response.json({error:{code:'model_not_found'}},{status:404});assert.equal(o.body.get('model'),'gpt-4o-mini-transcribe');return Response.json({text:'Necesito un vehículo'});});assert.equal(r.status,'text');assert.equal(calls,4);});
 test('failed provider fetch logs only stage/code/status',async()=>{const old=console.warn,logs=[];console.warn=(...args)=>logs.push(args.join(' '));try{const r=await run(audio,async()=>Response.json({error:{code:'denied',message:'secret private contents'}},{status:403}));assert.equal(r.status,'failed');assert.match(logs.join(' '),/provider-metadata/);assert.match(logs.join(' '),/403/);assert.doesNotMatch(logs.join(' '),/secret|private contents|fake-kapso/);}finally{console.warn=old;}});
+test('401 download falls back to exact Kapso message mirror without leaking credentials',async()=>{
+ const e={...audio,id:'wamid.HBgLtest1234567'};
+ let calls=0;
+ const r=await run(e,async(url,opts)=>{
+  calls++;
+  if(calls===1)return Response.json({id:e.media.id,url:'https://lookaside.fbsbx.com/file',mime_type:'audio/ogg'});
+  if(calls===2){assert.deepEqual(opts.headers,{});return new Response('',{status:401});}
+  if(calls===3){assert.match(url,/platform\/v1\/whatsapp\/messages\/wamid/);assert.equal(opts.headers['X-API-Key'],'fake-kapso');return Response.json({data:{id:e.id,from:e.phone,type:'audio',audio:{id:e.media.id,mime_type:'audio/ogg'},kapso:{media_url:'https://media.kapso.ai/mirror'}}});}
+  if(calls===4)return new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'audio/ogg'}});
+  return Response.json({text:'Necesito alquilar un vehículo'});
+ });
+ assert.equal(r.status,'text');assert.equal(calls,5);
+});
+test('mirror rejects another sender',async()=>{
+ const e={...audio,id:'wamid.HBgLtest1234567'};let calls=0;
+ const r=await run(e,async()=>{calls++;if(calls===1)return Response.json({id:e.media.id,url:'https://lookaside.fbsbx.com/file',mime_type:'audio/ogg'});if(calls===2)return new Response('',{status:401});return Response.json({data:{id:e.id,from:'56999999999',type:'audio',audio:{id:e.media.id},kapso:{media_url:'https://media.kapso.ai/mirror'}}});});
+ assert.equal(r.status,'failed');assert.equal(calls,3);
+});

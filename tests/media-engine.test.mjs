@@ -71,5 +71,29 @@ test('voice to text and conversion through actual drain plus operational reactiv
  inbound('five','Mismos datos correcto?');await drain(db,'s',opts);
  assert.equal(sent.length,3);assert.equal(map.get(state).supportContext.reason,'payment');
  assert.equal(map.get(state).mode,'human');
+
+ // Real production drain: non-pilot audio/image must not send or mutate commercial state.
+ const attachment=(id,type,phone='56912345678')=>{inbound(id,'');map.set('leadBotEvents/'+id,{...map.get('leadBotEvents/'+id),phone,type,media:{id:'123456789',kind:type,mime:type==='audio'?'audio/ogg':'image/jpeg'}});};
+ const snapshot=()=>({mode:map.get(state).mode,stage:map.get(state).stage,data:map.get(state).data,supportContext:map.get(state).supportContext});
+ const before=snapshot(),sentBefore=sent.length,callsBefore=calls;
+ attachment('outside-audio','audio','584141234567');await drain(db,'s',opts);
+ attachment('outside-image','image','584141234567');await drain(db,'s',opts);
+ assert.deepEqual(snapshot(),before);assert.equal(sent.length,sentBefore);assert.equal(calls,callsBefore);
+ attachment('protected-image','image');await drain(db,'s',{...opts,env:{...opts.env,BOT_MEDIA_IMAGES_ENABLED:'true'}});
+ assert.deepEqual(snapshot(),before);assert.equal(sent.length,sentBefore);assert.equal(calls,callsBefore);
+ // A fresh bot-mode image may reach vision; a confirmed receipt is not a confirmed payment.
+ map.set(state,{mode:'bot',stage:'options_sent',serviceKey:'car',cycle:2,data:{availabilityProposal:p},serviceCatalogs:{},lastError:''});
+ attachment('receipt','image');
+ let imageCalls=0;globalThis.fetch=async()=>{imageCalls++;if(imageCalls===1)return Response.json({id:'123456789',download_url:'https://api.kapso.ai/meta/whatsapp/media_download?token=temp',mime_type:'image/jpeg'});if(imageCalls===2)return new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'image/jpeg'}});return Response.json({choices:[{message:{content:'{"kind":"payment","label":""}'}}]});};
+ await drain(db,'s',{...opts,env:{...opts.env,BOT_MEDIA_IMAGES_ENABLED:'true'}});
+ assert.equal(imageCalls,3);assert.equal(sent.length,sentBefore+1);assert.match(sent.at(-1),/verificará el comprobante/);assert.equal(map.get(state).mode,'human');
+ attachment('receipt-repeat','image');await drain(db,'s',{...opts,env:{...opts.env,BOT_MEDIA_IMAGES_ENABLED:'true'}});
+ assert.equal(sent.length,sentBefore+1);assert.equal(imageCalls,3);
+ // An unrecognized image during a commercial flow is silent and keeps the proposal.
+ map.set(state,{mode:'bot',stage:'options_sent',serviceKey:'car',cycle:3,data:{availabilityProposal:p},serviceCatalogs:{},lastError:''});
+ attachment('unknown-image','image');const unknownBefore=snapshot();imageCalls=0;
+ globalThis.fetch=async()=>{imageCalls++;if(imageCalls===1)return Response.json({id:'123456789',download_url:'https://api.kapso.ai/meta/whatsapp/media_download?token=temp',mime_type:'image/jpeg'});if(imageCalls===2)return new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'image/jpeg'}});return Response.json({choices:[{message:{content:'{"kind":"other","label":""}'}}]});};
+ await drain(db,'s',{...opts,env:{...opts.env,BOT_MEDIA_IMAGES_ENABLED:'true'}});
+ assert.equal(imageCalls,3);assert.equal(sent.length,sentBefore+1);assert.deepEqual(snapshot(),unknownBefore);
  }finally{globalThis.fetch=savedFetch;await rm(dir,{recursive:true,force:true});}
 });

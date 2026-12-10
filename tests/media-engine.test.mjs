@@ -82,11 +82,11 @@ test('voice to text and conversion through actual drain plus operational reactiv
  attachment('protected-image','image');await drain(db,'s',{...opts,env:{...opts.env,BOT_MEDIA_IMAGES_ENABLED:'true'}});
  assert.deepEqual(snapshot(),before);assert.equal(sent.length,sentBefore);assert.equal(calls,callsBefore);
  // Image plus explicit caption goes directly to the existing conversion path.
- map.set(state,{mode:'bot',stage:'options_sent',serviceKey:'car',cycle:2,data:{availabilityProposal:p,startDate:'2026-12-15',endDate:'2026-12-18'},serviceCatalogs:{car:ref},lastError:''});
+ map.set(state,{mode:'bot',stage:'options_sent',serviceKey:'car',cycle:2,data:{availabilityProposal:{...p,query:{transmission:'manual'},items:[{id:'q5',name:'Saipa quick #5 - Sincrónico, Negro',finalPrice:110},{id:'q50',name:'Saipa quick #50 - Sincrónico, Negro',finalPrice:110}]},startDate:'2026-12-15',endDate:'2026-12-18'},serviceCatalogs:{car:ref},lastError:''});
  attachment('visual-choice','image');map.set('leadBotEvents/visual-choice',{...map.get('leadBotEvents/visual-choice'),text:'Quiero este'});
- let visualCalls=0;globalThis.fetch=async()=>{visualCalls++;if(visualCalls===1)return Response.json({id:'123456789',download_url:'https://api.kapso.ai/meta/whatsapp/media_download?token=temp',mime_type:'image/jpeg'});if(visualCalls===2)return new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'image/jpeg'}});return Response.json({choices:[{message:{content:'{"kind":"vehicle","label":"Dongfeng S30"}'}}]});};
+ let visualCalls=0;globalThis.fetch=async()=>{visualCalls++;if(visualCalls===1)return Response.json({id:'123456789',download_url:'https://api.kapso.ai/meta/whatsapp/media_download?token=temp',mime_type:'image/jpeg'});if(visualCalls===2)return new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'image/jpeg'}});return Response.json({choices:[{message:{content:'{"kind":"vehicle","label":"Saipa quick #5"}'}}]});};
  await drain(db,'s',{...opts,env:{...opts.env,BOT_MEDIA_IMAGES_ENABLED:'true'}});
- assert.equal(visualCalls,3);assert.equal(map.get(state).data.conversion.id,'dongfeng');assert.equal(map.get(state).data.conversion.status,'awaiting-name');assert.match(sent.at(-1),/nombre/);assert.equal(map.get(state).data.startDate,'2026-12-15');
+ assert.equal(visualCalls,3);assert.equal(map.get(state).data.conversion.id,'q5');assert.equal(map.get(state).data.conversion.status,'awaiting-name');assert.match(sent.at(-1),/nombre/);assert.equal(map.get(state).data.startDate,'2026-12-15');
  sent.pop();
  // A fresh bot-mode image may reach vision; a confirmed receipt is not a confirmed payment.
  map.set(state,{mode:'bot',stage:'options_sent',serviceKey:'car',cycle:2,data:{availabilityProposal:p},serviceCatalogs:{},lastError:''});

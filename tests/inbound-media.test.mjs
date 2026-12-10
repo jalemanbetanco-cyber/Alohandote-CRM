@@ -76,3 +76,11 @@ test('visual caption selects only exact unique item from delivered unexpired cat
  assert.equal(visualSelectionDecision({...session,serviceCatalogs:{}},e,result,now),null);
  assert.equal(visualSelectionDecision({...session,data:{availabilityProposal:{...session.data.availabilityProposal,items:[item,{...item,id:'s30-2'}]}}},e,result,now).kind,'clarify');
 });
+
+test('short visual unit label matches full catalogue title without confusing #5 and #50',()=>{
+ const now=Date.now(),url='https://alohandote-guias.vercel.app/?catalogo=abc',item={id:'q5',name:'Saipa quick #5 - Sincrónico, Negro'},other={id:'q50',name:'Saipa quick #50 - Sincrónico, Negro'},session={mode:'bot',stage:'options_sent',serviceKey:'car',data:{availabilityProposal:{status:'sent-options',url,expiresAt:now+10000,items:[item,other]}},serviceCatalogs:{car:{url,expiresAt:now+10000}}},e={type:'image',text:'Quiero este'},result={status:'image',kind:'vehicle',label:'Saipa quick #5'};
+ assert.deepEqual(visualSelectionDecision(session,e,result,now),{kind:'name',item});
+ for(const label of ['Saipa quick #6','Saipa quick #5 automático','Saipa quick #5 blanco','Saipa','Saipa quick'])assert.equal(visualSelectionDecision(session,e,{...result,label},now),null);
+ const duplicate={id:'q5b',name:'Saipa Quick #5 - Automático, Blanco'};
+ assert.equal(visualSelectionDecision({...session,data:{availabilityProposal:{...session.data.availabilityProposal,items:[item,duplicate]}}},e,result,now).kind,'clarify');
+});

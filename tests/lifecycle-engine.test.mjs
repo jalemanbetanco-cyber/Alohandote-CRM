@@ -34,7 +34,7 @@ test('CP110/111 regression and operational reactivation through actual drain',as
  'flow':"export const freshSession=()=>({}),stepSession=s=>({session:{...s,stage:'availability_search'},availability:true,reply:'',messages:[],handoff:false}),leadProjection=s=>({botNeedsHuman:s.mode==='human'}),newCommercialRequest=()=>false,commercialService=()=>'';"
  };
  for(const [name,body] of Object.entries(stubs))await writeFile(join(dir,name+'.mjs'),body);
- const transformed=source.replace("from './lifecycle.mjs'","from '"+new URL('../lib/lead-bot/lifecycle.mjs',import.meta.url).href+"'").replace("from './conversion.mjs'","from '"+realConversion+"'").replace("from '../../src/modules/leadBot/flow.mjs'","from './flow.mjs'");
+ const transformed=source.replace("from './inboundMedia.mjs'","from '"+new URL('../lib/lead-bot/inboundMedia.mjs',import.meta.url).href+"'").replace("from './lifecycle.mjs'","from '"+new URL('../lib/lead-bot/lifecycle.mjs',import.meta.url).href+"'").replace("from './conversion.mjs'","from '"+realConversion+"'").replace("from '../../src/modules/leadBot/flow.mjs'","from './flow.mjs'");
  await writeFile(join(dir,'engine.mjs'),transformed);
  const {drain}=await import(pathToFileURL(join(dir,'engine.mjs')));
  const map=new Map();const clone=x=>structuredClone(x);

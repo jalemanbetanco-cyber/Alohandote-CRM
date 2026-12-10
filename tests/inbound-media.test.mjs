@@ -1,0 +1,26 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {extractInboundMedia,mediaEnabled,interpretInboundMedia,downloadInboundMedia} from '../lib/lead-bot/inboundMedia.mjs';
+import {incomingMessages} from '../lib/lead-bot/security.mjs';
+const env={BOT_MEDIA_ENABLED:'true',BOT_MEDIA_IMAGES_ENABLED:'true',BOT_MEDIA_TEST_PHONES:'56912345678',OPENAI_API_KEY:'fake-openai',WHATSAPP_PROVIDER:'kapso',META_GRAPH_VERSION:'v23.0',META_WA_PHONE_NUMBER_ID:'1234',KAPSO_API_KEY:'fake-kapso'};
+const audio={id:'event',phone:'56912345678',type:'audio',text:'',media:{id:'123456789',kind:'audio',mime:'audio/ogg'}};
+const image={...audio,type:'image',media:{...audio.media,kind:'image',mime:'image/jpeg'}};
+const s={mode:'bot',serviceKey:'car'},lookup={signals:[],uncertain:false};
+const run=(e,fetcher,session=s,extra={})=>interpretInboundMedia(e,session,{env:{...env,...extra},fetcher,lookup,now:Date.UTC(2026,11,10)});
+function mock(e,output,metaUrl='https://media.kapso.ai/file'){
+ const calls=[];const mime=e.media.mime;
+ const fetcher=async(url,opts)=>{calls.push({url,opts});if(calls.length===1)return Response.json({id:e.media.id,url:metaUrl,mime_type:mime,file_size:3});if(calls.length===2)return new Response(new Uint8Array([1,2,3]),{headers:{'content-type':mime}});return Response.json(output);};
+ return {calls,fetcher};
+}
+test('voice media IDs extracted; URL injection rejected',()=>{assert.equal(extractInboundMedia({type:'audio',audio:{id:'123456789',mime_type:'audio/ogg; codecs=opus'}}).mime,'audio/ogg');assert.equal(extractInboundMedia({type:'audio',audio:{id:'https://evil.test'}}),null)});
+test('webhook keeps authenticated media ID and image caption',()=>{const now=Date.now();const [e]=incomingMessages({object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:'1'},messages:[{id:'a',from:audio.phone,timestamp:String(Math.floor(now/1000)),type:'image',image:{id:'123456789',caption:'Me interesa'}}]}}]}]},'1',now);assert.equal(e.media.kind,'image');assert.equal(e.text,'Me interesa')});
+test('test phone only by default',()=>assert.equal(mediaEnabled({...audio,phone:'56911111111'},env),false));
+test('audio passes transcript to normal text flow',async()=>{const m=mock(audio,{text:'Necesito un vehículo del 15 al 18 de diciembre a las 10 am'});const r=await run(audio,m.fetcher);assert.equal(r.status,'text');assert.match(r.text,/15 al 18/);assert.equal(m.calls[2].opts.body.get('model'),'gpt-transcribe');assert.equal(m.calls[2].opts.headers.Authorization,'Bearer fake-openai')});
+test('image classifies visible model without selecting it',async()=>{const m=mock(image,{choices:[{message:{content:'{"kind":"vehicle","label":"Saipa Quick"}'}}]});assert.deepEqual(await run(image,m.fetcher),{status:'image',kind:'vehicle',label:'Saipa Quick'})});
+test('payment image never confirms money',async()=>{const m=mock(image,{choices:[{message:{content:'{"kind":"payment","label":"123456789"}'}}]});assert.deepEqual(await run(image,m.fetcher),{status:'support',kind:'payment'})});
+test('sensitive audio transcript is not forwarded',async()=>{const m=mock(audio,{text:'Ya pagué, mi cuenta bancaria es 123456789'});assert.deepEqual(await run(audio,m.fetcher),{status:'support',kind:'payment-or-private'})});
+test('human mode skips all external calls',async()=>{let n=0;const r=await run(audio,async()=>{n++},{mode:'human'});assert.equal(r.status,'protected');assert.equal(n,0)});
+test('known payment caption is not uploaded',async()=>{let n=0;const r=await run({...image,text:'Comprobante de transferencia'},async()=>{n++});assert.equal(r.status,'protected');assert.equal(n,0)});
+test('untrusted download host is blocked before credentials leave',async()=>{const m=mock(audio,{text:'hola'},'https://evil.test/file');assert.equal((await run(audio,m.fetcher)).status,'failed');assert.equal(m.calls.length,1)});
+test('public Meta CDN never receives Kapso credential',async()=>{const m=mock(audio,{text:'hola'},'https://lookaside.fbsbx.com/file');await run(audio,m.fetcher);assert.deepEqual(m.calls[1].opts.headers,{});assert.equal(m.calls[1].opts.redirect,'error')});
+test('images can be disabled independently',async()=>assert.equal((await run(image,()=>{throw Error('unexpected')},s,{BOT_MEDIA_IMAGES_ENABLED:'false'})).status,'disabled'));
+test('oversized metadata fails before download',async()=>{let n=0;const r=await run(audio,async()=>{n++;return Response.json({id:audio.media.id,url:'https://media.kapso.ai/file',mime_type:'audio/ogg',file_size:6*1024*1024})});assert.equal(r.status,'failed');assert.equal(n,1)});

@@ -17,12 +17,15 @@ test('compound amenities are answered once, check-in and check-out natural phras
  const asset={name:'Puerto Banús K22',wifi:true,hotWater:true,checkInTime:'14:00',checkOutTime:'12:00'};
  const intent=t=>guestAdvisorIntent(s,{type:'text',text:t},now);
  assert.equal(await readGuestAdvice(db([asset]),intent('¿Tiene Wi-Fi y agua caliente?')),'Sí, tiene wifi y agua caliente.');
- assert.equal(await readGuestAdvice(db([asset]),intent('¿A qué hora puedo ingresar?')),'La hora de entrada es 14:00 (hora de Venezuela).');
- assert.equal(await readGuestAdvice(db([asset]),intent('¿A qué hora debo salir?')),'La hora de salida es 12:00 (hora de Venezuela).');
+ assert.equal(await readGuestAdvice(db([asset]),intent('¿A qué hora puedo ingresar?')),'La hora de entrada es 14:00.');
+ assert.equal(await readGuestAdvice(db([asset]),intent('¿A qué hora debo salir?')),'La hora de salida es 12:00.');
  assert.match(await readGuestAdvice(db([{...asset,checkInTime:''}]),intent('¿A qué hora puedo ingresar?')),/confirmarte el horario de entrada/);
 });
 test('incident classified before ordinary amenity query',()=>{for(const text of ['No funciona el aire acondicionado','El aire acondicionado no enfría'])assert.equal(guestAdvisorIntent(s,{type:'text',text},now).incident,'aire acondicionado')});
-test('no owner confirmation is inferred for other properties',async()=>{
+test('equipped kitchen convention applies to Villamar and other properties',async()=>{
  const intent=guestAdvisorIntent({...s,guestContext:{...g,property:'Puerto Banús K23'}},query,now);
- assert.match(await readGuestAdvice(db([{name:'Puerto Banús K23',equippedKitchen:true}]),intent),/confirmarte los utensilios/);
+ assert.equal(await readGuestAdvice(db([{name:'Puerto Banús K23',equippedKitchen:true}]),intent),'Sí, cuentas con los utensilios necesarios para cocinar cómodamente.');
+ const villamar=guestAdvisorIntent({...s,guestContext:{...g,property:'Villamar B-80, Lechería'}},query,now);
+ assert.equal(await readGuestAdvice(db([{name:'Villamar B-80',equippedKitchen:true}]),villamar),'Sí, cuentas con los utensilios necesarios para cocinar cómodamente.');
+ assert.match(await readGuestAdvice(db([{name:'Villamar B-80',equippedKitchen:false}]),villamar),/confirmarte los utensilios/);
 });

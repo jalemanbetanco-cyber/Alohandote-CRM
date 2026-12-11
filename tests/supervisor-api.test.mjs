@@ -8,7 +8,7 @@ test('actual control route isolates cron from admin routes',async()=>{
  let src=await readFile(new URL('../api/lead-bot-control.js',import.meta.url),'utf8');
  src=src.replace(/from '\.\.\/lib\/lead-bot\/([^']+)\.mjs'/g,"from './$1.mjs'").replace("from '../src/modules/leadBot/flow.mjs'","from './flow.mjs'");
  await writeFile(join(dir,'control.mjs'),src);
- const byPath={
+ const byPath={'training':'export const syncTraining=async()=>({added:0}),readTraining=async()=>({items:[]}),createTraining=async()=>{},reviewTraining=async()=>{};',
  'supervisor':`export const supervisorEnabled=()=>true,cronAuthorized=(h,e)=>h==='Bearer '+e.CRON_SECRET,runSupervisor=async()=>({status:'complete',date:'2026-12-10',events:3}),readSupervisorHistory=async()=>[],previewSupervisor=async()=>({events:3});`,
  'learningMemory':'export const readLearningMemory=async()=>({}),learningEnabled=()=>false;',
  'improvement':'export const buildImprovementPlan=()=>({}),prioritizeImprovement=async()=>({});',

@@ -1,3 +1,4 @@
+import {syncTraining,readTraining,createTraining,reviewTraining} from '../lib/lead-bot/training.mjs';
 import {supervisorEnabled,cronAuthorized,runSupervisor,readSupervisorHistory,previewSupervisor} from '../lib/lead-bot/supervisor.mjs';
 import {readLearningMemory,learningEnabled} from '../lib/lead-bot/learningMemory.mjs';
 import {buildImprovementPlan,prioritizeImprovement} from '../lib/lead-bot/improvement.mjs';
@@ -15,7 +16,9 @@ async function handler(request){
   // Vercel sends a separate server secret for the scheduled GET; never return CRM data to it.
   if(request.method==='GET'&&cronAuthorized(request.headers.get('authorization'),process.env)){
    if(!supervisorEnabled(process.env))return response({status:'disabled'});
-   return response(await runSupervisor(adminServices().db));
+   const db=adminServices().db,result=await runSupervisor(db);
+   if(result.date&&['complete','already-registered'].includes(result.status))try{await syncTraining(db,{date:result.date});}catch{console.warn('[lead-bot-training] sync-failed');}
+   return response(result);
   }
   const services=adminServices();const uid=await requireAdmin(request,services),db=services.db;
   if(request.method==='GET'){
@@ -26,15 +29,25 @@ async function handler(request){
    const pending=questions.docs.filter(d=>/^question-[a-f0-9]{64}$/.test(d.id)&&d.data().status==='pending').map(d=>({id:d.id,question:d.data().question,module:d.data().module||'car'}));
    const learning=learningEnabled(process.env)?await readLearningMemory(db).catch(()=>null):null;
    const supervisor=supervisorEnabled(process.env)?await readSupervisorHistory(db).catch(()=>null):null;
-   return response({quality,learning,supervisor,supervisorEnabled:supervisorEnabled(process.env),learningEnabled:learningEnabled(process.env),improvement:buildImprovementPlan(quality,pending),audience:await readAudience(db),questions:pending,content:await readContent(db),config:{enabled:config.enabled,live:config.live,missing:config.missing},sessions:rows.docs.map(doc=>{const d=doc.data();return {id:doc.id,phone:d.phone||'',name:d.data?.customerName||d.profileName||'',mode:d.mode||'bot',stage:d.stage||'service',updatedAt:d.updatedAt||0,data:d.data||{},lastError:d.lastError||'',audienceReason:d.audienceReason||'',lastMessage:d.lastMessage||'',lastAgentReply:d.lastAgentReply||'',leadId:d.leadId||'',pendingQuestion:d.pendingQuestion||'',serviceCatalogs:d.serviceCatalogs||{},supportContext:d.supportContext||null};})});
+   const training=await readTraining(db).catch(()=>null);
+   return response({quality,learning,supervisor,training,supervisorEnabled:supervisorEnabled(process.env),learningEnabled:learningEnabled(process.env),improvement:buildImprovementPlan(quality,pending),audience:await readAudience(db),questions:pending,content:await readContent(db),config:{enabled:config.enabled,live:config.live,missing:config.missing},sessions:rows.docs.map(doc=>{const d=doc.data();return {id:doc.id,phone:d.phone||'',name:d.data?.customerName||d.profileName||'',mode:d.mode||'bot',stage:d.stage||'service',updatedAt:d.updatedAt||0,data:d.data||{},lastError:d.lastError||'',audienceReason:d.audienceReason||'',lastMessage:d.lastMessage||'',lastAgentReply:d.lastAgentReply||'',leadId:d.leadId||'',pendingQuestion:d.pendingQuestion||'',serviceCatalogs:d.serviceCatalogs||{},supportContext:d.supportContext||null};})});
   }
   if(request.method!=='POST')return response({error:'Método no permitido.'},405);
   if(Number(request.headers.get('content-length')||0)>200000)return response({error:'Contenido demasiado grande.'},413);
   const raw=await request.text();if(raw.length>200000)return response({error:'Contenido demasiado grande.'},413);const body=JSON.parse(raw);
+  if(['trainingSync','trainingCreate','trainingReview'].includes(body.action)){
+   try{
+    if(body.action==='trainingSync'){const sync=await syncTraining(db);return response({sync,training:await readTraining(db)});}
+    if(body.action==='trainingCreate')await createTraining(db,body,uid);
+    else await reviewTraining(db,body,uid);
+    return response({training:await readTraining(db)});
+   }catch(e){const errors={'training-conflict':'La propuesta cambió. Actualiza la bandeja antes de editar.','training-invalid-text':'Revisa los campos: no incluyas datos privados, enlaces ni textos demasiado largos.','training-invalid-scope':'Selecciona el servicio y alcance correctos.','training-verification-required':'Debes confirmar que verificaste la propuesta.','training-invalid-state':'La propuesta ya fue revisada.','training-not-found':'Propuesta no encontrada.','training-invalid-action':'Acción inválida.'};return response({error:errors[e.message]||'No fue posible guardar la propuesta.'},e.message==='training-conflict'?409:errors[e.message]?400:503);}
+  }
   if(['supervisorPreview','supervisorRun'].includes(body.action)){
    if(!supervisorEnabled(process.env))return response({error:'Supervisor desactivado.'},409);
    if(body.action==='supervisorPreview')return response({preview:await previewSupervisor(db)});
-   return response({run:await runSupervisor(db),history:await readSupervisorHistory(db)});
+   const run=await runSupervisor(db);if(run.date&&['complete','already-registered'].includes(run.status))try{await syncTraining(db,{date:run.date});}catch{console.warn('[lead-bot-training] sync-failed');}
+   return response({run,history:await readSupervisorHistory(db)});
   }
   if(body.action==='improvementAnalyze'){
    const [quality,questions]=await Promise.all([readCatalogQuality(db).catch(()=>null),db.collection('leadBotAudit').where('status','==','pending').limit(100).get()]);

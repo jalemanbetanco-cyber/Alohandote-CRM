@@ -11,7 +11,7 @@ test('actual control route authenticates before reading and never writes or send
  let src=await readFile(new URL('../api/lead-bot-control.js',import.meta.url),'utf8');
  src=src.replace(/from '\.\.\/lib\/lead-bot\/improvement\.mjs'/,"from '"+real+"'").replace(/from '\.\.\/lib\/lead-bot\/([^']+)\.mjs'/g,"from './$1.mjs'").replace("from '../src/modules/leadBot/flow.mjs'","from './flow.mjs'");
  await writeFile(join(dir,'control.mjs'),src);
- const byPath={'supervisor':'export const supervisorEnabled=()=>false,cronAuthorized=()=>false,runSupervisor=async()=>{},readSupervisorHistory=async()=>[],previewSupervisor=async()=>{};', 'learningMemory':'export const readLearningMemory=async()=>null,learningEnabled=()=>false;', 'catalogQuality':'export const readCatalogQuality=async()=>({services:{car:{technicalError:2}}});',
+ const byPath={'training':'export const syncTraining=async()=>({added:0}),readTraining=async()=>({items:[]}),createTraining=async()=>{},reviewTraining=async()=>{};','supervisor':'export const supervisorEnabled=()=>false,cronAuthorized=()=>false,runSupervisor=async()=>{},readSupervisorHistory=async()=>[],previewSupervisor=async()=>{};', 'learningMemory':'export const readLearningMemory=async()=>null,learningEnabled=()=>false;', 'catalogQuality':'export const readCatalogQuality=async()=>({services:{car:{technicalError:2}}});',
  'availability':'export const availabilityAdmin=()=>{throw Error("write")};',
  'audience':'export const readAudience=async()=>({}),audienceAction=()=>{throw Error("write")};',
  'content':'export const readContent=async()=>({}),writeContent=()=>{throw Error("write")};',

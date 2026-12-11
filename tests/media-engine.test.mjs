@@ -102,5 +102,15 @@ test('voice to text and conversion through actual drain plus operational reactiv
  globalThis.fetch=async()=>{imageCalls++;if(imageCalls===1)return Response.json({id:'123456789',download_url:'https://api.kapso.ai/meta/whatsapp/media_download?token=temp',mime_type:'image/jpeg'});if(imageCalls===2)return new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'image/jpeg'}});return Response.json({choices:[{message:{content:'{"kind":"other","label":""}'}}]});};
  await drain(db,'s',{...opts,env:{...opts.env,BOT_MEDIA_IMAGES_ENABLED:'true'}});
  assert.equal(imageCalls,3);assert.equal(sent.length,sentBefore+1);assert.deepEqual(snapshot(),unknownBefore);
+
+ // Guest form and follow-up must bypass commercial intake.
+ map.set(state,{mode:'bot',stage:'options_sent',serviceKey:'car',cycle:4,data:{},lastError:''});
+ map.set('accommodations/k22',{name:'Puerto Banús K22',equippedKitchen:true,equipmentExtra:'Utensilios de cocina, vajilla'});
+ inbound('guest-guide','Datos para autorización de ingreso\nAlojamiento: Puerto Banus, K-22, Lecheria\nDesde: 18/01/2027\nHasta: 22/01/2027\nCanal de reserva: Airbnb\nCédula: V-12345678');
+ await drain(db,'s',opts);
+ assert.equal(map.get(state).guestContext.endDate,'2027-01-22');assert.doesNotMatch(JSON.stringify(map.get(state).guestContext),/12345678/);assert.match(sent.at(-1),/coordinación/);
+ inbound('guest-kitchen','Ok gracias, una pregunta utensilios para cocinar tiene disponible el apartamento??');
+ await drain(db,'s',opts);
+ assert.match(sent.at(-1),/Dispone de utensilios/);assert.doesNotMatch(sent.at(-1),/catalogo=|fechas buscas/);assert.equal(map.get(state).mode,'human');
  }finally{globalThis.fetch=savedFetch;await rm(dir,{recursive:true,force:true});}
 });

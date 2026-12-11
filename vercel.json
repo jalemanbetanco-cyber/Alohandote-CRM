@@ -34,7 +34,15 @@
         },
         {
           "key": "Cache-Control",
-          "value": "public, max-age=300, s-maxage=300, stale-while-revalidate=60"
+          "value": "no-store, no-cache, must-revalidate, max-age=0, s-maxage=0"
+        },
+        {
+          "key": "CDN-Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "Vercel-CDN-Cache-Control",
+          "value": "no-store"
         },
         {
           "key": "Access-Control-Allow-Origin",
@@ -82,6 +90,12 @@
     {
       "source": "/api/ical/:accommodationId.ics",
       "destination": "/api/lodging-ical.ics?accommodationId=:accommodationId"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/lead-bot-control",
+      "schedule": "0 9 * * *"
     }
   ]
 }

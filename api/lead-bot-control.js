@@ -1,3 +1,4 @@
+import {supervisorEnabled,cronAuthorized,runSupervisor,readSupervisorHistory,previewSupervisor} from '../lib/lead-bot/supervisor.mjs';
 import {readLearningMemory,learningEnabled} from '../lib/lead-bot/learningMemory.mjs';
 import {buildImprovementPlan,prioritizeImprovement} from '../lib/lead-bot/improvement.mjs';
 import {readCatalogQuality} from '../lib/lead-bot/catalogQuality.mjs';
@@ -11,6 +12,11 @@ import {drain} from '../lib/lead-bot/engine.mjs';
 const response=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 async function handler(request){
  try{
+  // Vercel sends a separate server secret for the scheduled GET; never return CRM data to it.
+  if(request.method==='GET'&&cronAuthorized(request.headers.get('authorization'),process.env)){
+   if(!supervisorEnabled(process.env))return response({status:'disabled'});
+   return response(await runSupervisor(adminServices().db));
+  }
   const services=adminServices();const uid=await requireAdmin(request,services),db=services.db;
   if(request.method==='GET'){
    const rows=await db.collection('leadBotSessions').orderBy('updatedAt','desc').limit(20).get();
@@ -19,11 +25,17 @@ async function handler(request){
    const quality=await readCatalogQuality(db).catch(()=>null);
    const pending=questions.docs.filter(d=>/^question-[a-f0-9]{64}$/.test(d.id)&&d.data().status==='pending').map(d=>({id:d.id,question:d.data().question,module:d.data().module||'car'}));
    const learning=learningEnabled(process.env)?await readLearningMemory(db).catch(()=>null):null;
-   return response({quality,learning,learningEnabled:learningEnabled(process.env),improvement:buildImprovementPlan(quality,pending),audience:await readAudience(db),questions:pending,content:await readContent(db),config:{enabled:config.enabled,live:config.live,missing:config.missing},sessions:rows.docs.map(doc=>{const d=doc.data();return {id:doc.id,phone:d.phone||'',name:d.data?.customerName||d.profileName||'',mode:d.mode||'bot',stage:d.stage||'service',updatedAt:d.updatedAt||0,data:d.data||{},lastError:d.lastError||'',audienceReason:d.audienceReason||'',lastMessage:d.lastMessage||'',lastAgentReply:d.lastAgentReply||'',leadId:d.leadId||'',pendingQuestion:d.pendingQuestion||'',serviceCatalogs:d.serviceCatalogs||{},supportContext:d.supportContext||null};})});
+   const supervisor=supervisorEnabled(process.env)?await readSupervisorHistory(db).catch(()=>null):null;
+   return response({quality,learning,supervisor,supervisorEnabled:supervisorEnabled(process.env),learningEnabled:learningEnabled(process.env),improvement:buildImprovementPlan(quality,pending),audience:await readAudience(db),questions:pending,content:await readContent(db),config:{enabled:config.enabled,live:config.live,missing:config.missing},sessions:rows.docs.map(doc=>{const d=doc.data();return {id:doc.id,phone:d.phone||'',name:d.data?.customerName||d.profileName||'',mode:d.mode||'bot',stage:d.stage||'service',updatedAt:d.updatedAt||0,data:d.data||{},lastError:d.lastError||'',audienceReason:d.audienceReason||'',lastMessage:d.lastMessage||'',lastAgentReply:d.lastAgentReply||'',leadId:d.leadId||'',pendingQuestion:d.pendingQuestion||'',serviceCatalogs:d.serviceCatalogs||{},supportContext:d.supportContext||null};})});
   }
   if(request.method!=='POST')return response({error:'Método no permitido.'},405);
   if(Number(request.headers.get('content-length')||0)>200000)return response({error:'Contenido demasiado grande.'},413);
   const raw=await request.text();if(raw.length>200000)return response({error:'Contenido demasiado grande.'},413);const body=JSON.parse(raw);
+  if(['supervisorPreview','supervisorRun'].includes(body.action)){
+   if(!supervisorEnabled(process.env))return response({error:'Supervisor desactivado.'},409);
+   if(body.action==='supervisorPreview')return response({preview:await previewSupervisor(db)});
+   return response({run:await runSupervisor(db),history:await readSupervisorHistory(db)});
+  }
   if(body.action==='improvementAnalyze'){
    const [quality,questions]=await Promise.all([readCatalogQuality(db).catch(()=>null),db.collection('leadBotAudit').where('status','==','pending').limit(100).get()]);
    const pending=questions.docs.filter(d=>/^question-[a-f0-9]{64}$/.test(d.id)).map(d=>({question:d.data().question,module:d.data().module||'car'}));

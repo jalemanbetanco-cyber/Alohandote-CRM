@@ -78,13 +78,30 @@ function timeTokens(text){
  return tokens.sort((a,b)=>a.index-b.index);
 }
 function targetAt(text,index,service){
- const anchors=[...text.slice(0,index).matchAll(/\b(entrada|ingreso|llegada|checkin|salida|salgo|checkout|recepcion|recibirlo|recibir|recibo|retiro|retirarlo|retirar|recogerlo|recoger|recogida|inicio|desde|devolucion|devolverlo|devolver|devuelvo|regreso|lo entrego|hasta|fin)\b/g)];
+ const anchors=[...text.slice(0,index).matchAll(/\b(entrada|ingreso|llegada|checkin|salida|salgo|checkout|recepcion|recibirlo|recibir|recibo|retiro|retirarlo|retirar|recogerlo|recoger|recogida|inicio|desde|devolucion|devolverlo|devolver|devolveria|devuelvo|regreso|regresarlo|regresaria|lo entrego|lo entregaria|entregarlo|hasta|fin)\b/g)];
  const last=anchors.at(-1)?.[1];if(!last)return '';if(service!=='lodging'&&['salida','salgo'].includes(last))return 'start';
- return /^(salida|salgo|checkout|devol|devuel|regreso|lo entrego|hasta|fin)/.test(last)?'end':'start';
+ return /^(salida|salgo|checkout|devol|devuel|regres|lo entreg|entregarlo|hasta|fin)/.test(last)?'end':'start';
+}
+// Speech recognition often returns written-out day numbers or a bare day in a follow-up.
+const dayWords={uno:1,una:1,un:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12,trece:13,catorce:14,quince:15,dieciseis:16,diecisiete:17,dieciocho:18,diecinueve:19,veinte:20,veintiuno:21,veintiun:21,veintidos:22,veintitres:23,veinticuatro:24,veinticinco:25,veintiseis:26,veintisiete:27,veintiocho:28,veintinueve:29,treinta:30,'treinta y uno':31,'treinta y un':31};
+const dayWordPattern=Object.keys(dayWords).sort((a,b)=>b.length-a.length).join('|');
+function spokenDateText(input,previous,service){
+ let t=norm(input);
+ // Only normalize date-shaped phrases, never passenger counts or prices.
+ t=t.replace(new RegExp('\\b('+dayWordPattern+')(?=\\s+(?:de\\s+)?(?:'+monthPattern+')\\b)','g'),w=>String(dayWords[w]));
+ t=t.replace(new RegExp('\\b(el|del|dia|al|hasta(?: el)?|desde(?: el)?)\\s+('+dayWordPattern+')\\b','g'),(_,label,w)=>label+' '+dayWords[w]);
+ t=t.replace(/\b(?:el\s+)?dia\s+(\d{1,2})\b/g,'el $1');
+ t=t.replace(new RegExp('\\b(devolucion(?: seria| es)?|(?:lo )?(?:devuelvo|devolveria|regresaria|entregaria)|(?:lo )?regreso)\\s+(?:el\\s+)?('+dayWordPattern+'|\\d{1,2})(?![\\d:/])\\b','g'),(_,label,w)=>label+' el '+(Number(w)||dayWords[w]));
+ // A bare day is safe only when the sole missing booking field is the return date.
+ if(service==='car'&&previous.startDate&&!previous.endDate&&previous.deliveryTime&&previous.returnTime){
+  const bare=t.match(new RegExp('^(?:(?:el|dia|para el|seria el)\\s+)?(\\d{1,2}|'+dayWordPattern+')[.!?, ]*$'));
+  if(bare)t='devolucion el '+(Number(bare[1])||dayWords[bare[1]]);
+ }
+ return t;
 }
 export function parseNaturalRequest(input,{now=new Date(),previous={},service='car'}={}){
  const words={una:1,un:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12};
- let text=norm(input).replace(/\b(una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)(?=\s+(?:de|por)\s+la\s+(?:manana|tarde|noche))/g,w=>String(words[w])).replace(/\b(a las?|las?)\s+(una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,(_,prefix,w)=>prefix+' '+words[w]).replace(/\b(\d{1,2})\s+y\s+(media|cuarto)(?=\s+(?:de|por)\s+la)/g,(_,hour,part)=>hour+':'+(part==='media'?'30':'15'));
+ let text=spokenDateText(input,previous,service).replace(/\b(una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)(?=\s+(?:de|por)\s+la\s+(?:manana|tarde|noche))/g,w=>String(words[w])).replace(/\b(a las?|las?)\s+(una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,(_,prefix,w)=>prefix+' '+words[w]).replace(/\b(\d{1,2})\s+y\s+(media|cuarto)(?=\s+(?:de|por)\s+la)/g,(_,hour,part)=>hour+':'+(part==='media'?'30':'15'));
  const today=new Date(new Date(now).getTime()-4*3600000).toISOString().slice(0,10),data={...previous};
  if(previous.ambiguousTime&&previous.ambiguousHour&&/^(?:(?:de|por)\s+la\s+)?(manana|tarde|noche|am|pm)[.!]?$/.test(text)){const period=text.match(/manana|tarde|noche|am|pm/)[0];let [hour,minute]=previous.ambiguousHour.split(':').map(Number);hour=hour%12+(['tarde','noche','pm'].includes(period)?12:0);data[previous.ambiguousTime]=pad(hour)+':'+pad(minute);delete data.ambiguousTime;delete data.ambiguousHour;return {data,error:'',recognized:true};}
  const dates=dateTokens(text,today,previous,service),times=timeTokens(text);let error='';
@@ -131,4 +148,20 @@ export function missingCarQuestion(data){
  const missing=[];
  if(!data.startDate)missing.push('la fecha de recepción');if(!data.deliveryTime)missing.push('la hora de recepción');if(!data.endDate)missing.push('la fecha de devolución');if(!data.returnTime)missing.push('la hora de devolución');
  return missing.length?'Para completar tu consulta, indícame '+(missing.length===1?missing[0]:missing.slice(0,-1).join(', ')+' y '+missing.at(-1))+'.':'';
+}
+
+// A narrowly scoped deterministic follow-up. Only when the sole missing field is
+// the return date. It bypasses competing FAQ/AI interpretations for this turn.
+export function canonicalCarReturn(event,session,now){
+ if(!['text','button','interactive'].includes(event?.type||'text')||session?.mode!=='bot'||session.serviceKey!=='car'||!['car_quote','car_travel'].includes(session.stage)||session.travelAwaitingDestination===true)return '';
+ const p=session.carPartial||{};
+ if(!p.startDate||p.endDate||!p.deliveryTime||!p.returnTime||p.ambiguousTime)return '';
+ const t=spokenDateText(event.text,p,'car').trim().replace(/[.!?,]+$/,'');
+ const day='(?:\\d{1,2})',named='(?:'+monthPattern+')';
+ const prefix='(?:(?:la devolucion(?: seria| es)?|devolucion(?: seria| es)?|(?:lo )?(?:devuelvo|devolveria|regreso|regresaria|entrego|entregaria)|para|seria)\\s+)?(?:el\\s+)?';
+ const shape=new RegExp('^'+prefix+'(?:'+day+'(?:\\s+(?:de\\s+)?'+named+'(?:\\s+(?:de\\s+)?\\d{4})?)?|\\d{1,2}[/-]\\d{1,2}(?:[/-]\\d{2,4})?|\\d{4}-\\d{2}-\\d{2}|(?:pasado\\s+manana|hoy|manana|domingo|lunes|martes|miercoles|jueves|viernes|sabado))$');
+ if(!shape.test(t))return '';
+ const local=parseNaturalRequest(t,{now:new Date(now),previous:p});
+ if(local.error||!local.data.endDate||local.data.startDate!==p.startDate||local.data.endDate<p.startDate)return '';
+ return 'Devolución '+local.data.endDate;
 }

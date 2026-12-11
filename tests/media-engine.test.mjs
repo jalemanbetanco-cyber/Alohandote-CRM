@@ -35,7 +35,7 @@ test('voice to text and conversion through actual drain plus operational reactiv
  'flow':"export const freshSession=()=>({mode:'bot',stage:'service',data:{}}),stepSession=(s,e)=>({session:{...s,serviceKey:s.serviceKey||'car',stage:'availability_search',data:{...s.data,testInput:e.text}},availability:true,reply:'',messages:[],handoff:false}),leadProjection=s=>({botNeedsHuman:s.mode==='human'}),newCommercialRequest=()=>false,commercialService=()=>'';"
  };
  for(const [name,body] of Object.entries(stubs))await writeFile(join(dir,name+'.mjs'),body);
- const transformed=source.replace("from './dynamicKnowledge.mjs'","from '"+new URL('../lib/lead-bot/dynamicKnowledge.mjs',import.meta.url).href+"'").replace("from '../../src/modules/leadBot/naturalDates.mjs'","from '"+new URL('../src/modules/leadBot/naturalDates.mjs',import.meta.url).href+"'").replace("from './inboundMedia.mjs'","from '"+new URL('../lib/lead-bot/inboundMedia.mjs',import.meta.url).href+"'").replace("from './lifecycle.mjs'","from '"+new URL('../lib/lead-bot/lifecycle.mjs',import.meta.url).href+"'").replace("from './conversion.mjs'","from '"+realConversion+"'").replace("from '../../src/modules/leadBot/flow.mjs'","from './flow.mjs'");
+ const transformed=source.replace("from './learningMemory.mjs'","from '"+new URL('../lib/lead-bot/learningMemory.mjs',import.meta.url).href+"'").replace("from './dynamicKnowledge.mjs'","from '"+new URL('../lib/lead-bot/dynamicKnowledge.mjs',import.meta.url).href+"'").replace("from '../../src/modules/leadBot/naturalDates.mjs'","from '"+new URL('../src/modules/leadBot/naturalDates.mjs',import.meta.url).href+"'").replace("from './inboundMedia.mjs'","from '"+new URL('../lib/lead-bot/inboundMedia.mjs',import.meta.url).href+"'").replace("from './lifecycle.mjs'","from '"+new URL('../lib/lead-bot/lifecycle.mjs',import.meta.url).href+"'").replace("from './conversion.mjs'","from '"+realConversion+"'").replace("from '../../src/modules/leadBot/flow.mjs'","from './flow.mjs'");
  await writeFile(join(dir,'engine.mjs'),transformed);
  const {drain}=await import(pathToFileURL(join(dir,'engine.mjs')));
  const map=new Map();const clone=x=>structuredClone(x);
@@ -133,12 +133,23 @@ test('voice to text and conversion through actual drain plus operational reactiv
  // Published knowledge is served through actual drain, without restarting or searching.
  const kid='a'.repeat(64),answer='Sí, nuestras tarifas para deliverys van desde 10$ a 20$ por traslado.';
  const base='leadBotAudit/learning-memory-v1';
- map.set(base+'/trainingConfig/published-v1',{entries:[{id:kid,revision:2,active:true,service:'car',scope:'service',aliases:['entregan los vehiculos en el aeropuerto'],answer}]});
+ map.set(base+'/trainingConfig/published-v1',{entries:[{id:kid,revision:2,publishedAt:now-1000,active:true,service:'car',scope:'service',aliases:['entregan los vehiculos en el aeropuerto','pueden llevarme el carro al aeropuerto','cuanto cuesta el delivery al aeropuerto'],answer}]});
  map.set(base+'/trainingProposals/'+kid,{id:kid,status:'approved',revision:2,type:'knowledge',service:'car',scope:'service',draft:answer});
  map.set(state,{mode:'bot',stage:'car_quote',serviceKey:'car',cycle:10,carPartial:{startDate:'2026-12-16'},data:{},lastError:''});
  inbound('learned-faq','¿Entregan los vehículos en el aeropuerto?');
  await drain(db,'s',{...opts,env:{...opts.env,BOT_DYNAMIC_KNOWLEDGE_ENABLED:'true'}});
  assert.equal(sent.at(-1),answer);assert.equal(map.get(state).stage,'car_quote');assert.deepEqual(map.get(state).carPartial,{startDate:'2026-12-16'});
+ const faqOpts={...opts,env:{...opts.env,BOT_DYNAMIC_KNOWLEDGE_ENABLED:'true',BOT_LEARNING_ENABLED:'true',BOT_LEARNING_SECRET:'a'.repeat(40)}};
+ const paused={mode:'human',stage:'human',serviceKey:'lodging',cycle:11,data:{},lastError:'',supportContext:{status:'pending',reason:'context',at:now-3*3600000}};
+ map.set(state,paused);
+ for(const [i,q] of ['¿Entregan los vehículos en el aeropuerto?','¿Pueden llevarme el carro al aeropuerto?','¿Cuánto cuesta el delivery al aeropuerto?'].entries()){
+  const count=sent.length;inbound('faq-human-'+i,q);await drain(db,'s',faqOpts);assert.equal(sent.length,count+1);assert.equal(sent.at(-1),answer);assert.equal(map.get(state).mode,'human');assert.deepEqual(map.get(state).supportContext,paused.supportContext);assert.equal(map.get(state).serviceKey,'lodging');assert.equal(map.get('leadBotEvents/faq-human-'+i).knowledgeRef.variant,i);
+ }
+ assert.equal([...map.values()].filter(x=>x.kind==='learning-event'&&x.knowledge?.id===kid).length,3);
+ for(const [id,guard] of [['lock',{humanPauseReason:'manual-lock'}],['quiet',{lastHumanAt:now-60000}],['error',{lastError:'uncertain'}]]){
+  map.set(state,{...paused,...guard});const count=sent.length;inbound('faq-'+id,'¿Entregan los vehículos en el aeropuerto?');await drain(db,'s',faqOpts);assert.equal(sent.length,count);
+ }
+
 
 
  }finally{globalThis.fetch=savedFetch;await rm(dir,{recursive:true,force:true});}

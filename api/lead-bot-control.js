@@ -37,6 +37,11 @@ async function handler(request){
   if(request.method!=='POST')return response({error:'Método no permitido.'},405);
   if(Number(request.headers.get('content-length')||0)>200000)return response({error:'Contenido demasiado grande.'},413);
   const raw=await request.text();if(raw.length>200000)return response({error:'Contenido demasiado grande.'},413);const body=JSON.parse(raw);
+  if(body.action==='knowledgeEvaluate'){
+   if(!learningEnabled(process.env))return response({error:'Memoria de aprendizaje desactivada.'},409);
+   const {readKnowledgeEvaluation}=await import('../lib/lead-bot/knowledgeEvaluation.mjs');
+   return response({evaluation:await readKnowledgeEvaluation(db,await readPublished(db)),pilot:!!String(process.env.BOT_LEARNING_TEST_PHONES||'').trim()});
+  }
   if(['knowledgePublish','knowledgeDisable','knowledgeRead'].includes(body.action)){
    try{
     if(body.action==='knowledgePublish')await publishKnowledge(db,body,uid);

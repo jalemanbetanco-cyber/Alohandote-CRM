@@ -35,7 +35,7 @@ test('voice to text and conversion through actual drain plus operational reactiv
  'flow':"export const freshSession=()=>({mode:'bot',stage:'service',data:{}}),stepSession=(s,e)=>({session:{...s,serviceKey:s.serviceKey||'car',stage:'availability_search',data:{...s.data,testInput:e.text}},availability:true,reply:'',messages:[],handoff:false}),leadProjection=s=>({botNeedsHuman:s.mode==='human'}),newCommercialRequest=()=>false,commercialService=()=>'';"
  };
  for(const [name,body] of Object.entries(stubs))await writeFile(join(dir,name+'.mjs'),body);
- const transformed=source.replace("from '../../src/modules/leadBot/naturalDates.mjs'","from '"+new URL('../src/modules/leadBot/naturalDates.mjs',import.meta.url).href+"'").replace("from './inboundMedia.mjs'","from '"+new URL('../lib/lead-bot/inboundMedia.mjs',import.meta.url).href+"'").replace("from './lifecycle.mjs'","from '"+new URL('../lib/lead-bot/lifecycle.mjs',import.meta.url).href+"'").replace("from './conversion.mjs'","from '"+realConversion+"'").replace("from '../../src/modules/leadBot/flow.mjs'","from './flow.mjs'");
+ const transformed=source.replace("from './dynamicKnowledge.mjs'","from '"+new URL('../lib/lead-bot/dynamicKnowledge.mjs',import.meta.url).href+"'").replace("from '../../src/modules/leadBot/naturalDates.mjs'","from '"+new URL('../src/modules/leadBot/naturalDates.mjs',import.meta.url).href+"'").replace("from './inboundMedia.mjs'","from '"+new URL('../lib/lead-bot/inboundMedia.mjs',import.meta.url).href+"'").replace("from './lifecycle.mjs'","from '"+new URL('../lib/lead-bot/lifecycle.mjs',import.meta.url).href+"'").replace("from './conversion.mjs'","from '"+realConversion+"'").replace("from '../../src/modules/leadBot/flow.mjs'","from './flow.mjs'");
  await writeFile(join(dir,'engine.mjs'),transformed);
  const {drain}=await import(pathToFileURL(join(dir,'engine.mjs')));
  const map=new Map();const clone=x=>structuredClone(x);
@@ -130,6 +130,16 @@ test('voice to text and conversion through actual drain plus operational reactiv
  attachment('guest-return-day','audio');guestCalls=0;
  globalThis.fetch=async()=>{guestCalls++;if(guestCalls===1)return Response.json({id:'123456789',download_url:'https://api.kapso.ai/meta/whatsapp/media_download?token=temp',mime_type:'audio/ogg'});if(guestCalls===2)return new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'audio/ogg'}});return Response.json({text:'Diecinueve.'});};
  await drain(db,'s',opts);assert.equal(guestCalls,3);assert.equal(map.get(state).data.testInput,'Devolución 2026-12-19');assert.match(sent.at(-1),/catalogo=/);
+ // Published knowledge is served through actual drain, without restarting or searching.
+ const kid='a'.repeat(64),answer='Sí, nuestras tarifas para deliverys van desde 10$ a 20$ por traslado.';
+ const base='leadBotAudit/learning-memory-v1';
+ map.set(base+'/trainingConfig/published-v1',{entries:[{id:kid,revision:2,active:true,service:'car',scope:'service',aliases:['entregan los vehiculos en el aeropuerto'],answer}]});
+ map.set(base+'/trainingProposals/'+kid,{id:kid,status:'approved',revision:2,type:'knowledge',service:'car',scope:'service',draft:answer});
+ map.set(state,{mode:'bot',stage:'car_quote',serviceKey:'car',cycle:10,carPartial:{startDate:'2026-12-16'},data:{},lastError:''});
+ inbound('learned-faq','¿Entregan los vehículos en el aeropuerto?');
+ await drain(db,'s',{...opts,env:{...opts.env,BOT_DYNAMIC_KNOWLEDGE_ENABLED:'true'}});
+ assert.equal(sent.at(-1),answer);assert.equal(map.get(state).stage,'car_quote');assert.deepEqual(map.get(state).carPartial,{startDate:'2026-12-16'});
+
 
  }finally{globalThis.fetch=savedFetch;await rm(dir,{recursive:true,force:true});}
 });

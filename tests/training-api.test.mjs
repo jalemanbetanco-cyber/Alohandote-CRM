@@ -6,7 +6,7 @@ test('actual API training actions require admin; cron cannot approve',async()=>{
  let src=await readFile(new URL('../api/lead-bot-control.js',import.meta.url),'utf8');
  src=src.replace(/from '\.\.\/lib\/lead-bot\/([^']+)\.mjs'/g,"from './$1.mjs'").replace("from '../src/modules/leadBot/flow.mjs'","from './flow.mjs'");
  await writeFile(join(dir,'control.mjs'),src);
- const modules={
+ const modules={'dynamicKnowledge':'export const readPublished=async()=>({entries:[]}),publishKnowledge=async()=>{},disableKnowledge=async()=>{},dynamicEnabled=()=>false;',
  training:'export const syncTraining=async()=>({added:2}),readTraining=async()=>({items:[]}),createTraining=async()=>{},reviewTraining=async(db,b,uid)=>{if(uid!=="admin")throw Error("bad")};',
  supervisor:'export const supervisorEnabled=()=>true,cronAuthorized=(h)=>h==="Bearer cron",runSupervisor=async()=>({status:"complete",date:"2026-12-11"}),readSupervisorHistory=async()=>[],previewSupervisor=async()=>({});',
  learningMemory:'export const readLearningMemory=async()=>null,learningEnabled=()=>false;',
@@ -23,6 +23,7 @@ test('actual API training actions require admin; cron cannot approve',async()=>{
  const make=(token,action)=>new Request('https://example.test/api',{method:action?'POST':'GET',headers:{authorization:'Bearer '+token,'content-type':'application/json'},...(action?{body:JSON.stringify({action})}:{})});
  assert.equal((await POST(make('other','trainingReview'))).status,403);
  assert.equal((await POST(make('cron','trainingReview'))).status,403);
+ assert.equal((await POST(make('other','knowledgePublish'))).status,403);assert.equal((await POST(make('cron','knowledgePublish'))).status,403);assert.equal((await POST(make('admin','knowledgeRead'))).status,200);
  const sync=await POST(make('admin','trainingSync'));assert.equal(sync.status,200);assert.equal((await sync.json()).sync.added,2);
  const cron=await GET(make('cron'));assert.deepEqual(await cron.json(),{status:'complete',date:'2026-12-11'});
  }finally{await rm(dir,{recursive:true,force:true});}

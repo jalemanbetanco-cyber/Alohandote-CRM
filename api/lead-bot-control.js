@@ -1,3 +1,4 @@
+import {readPublished,publishKnowledge,disableKnowledge,dynamicEnabled} from '../lib/lead-bot/dynamicKnowledge.mjs';
 import {syncTraining,readTraining,createTraining,reviewTraining} from '../lib/lead-bot/training.mjs';
 import {supervisorEnabled,cronAuthorized,runSupervisor,readSupervisorHistory,previewSupervisor} from '../lib/lead-bot/supervisor.mjs';
 import {readLearningMemory,learningEnabled} from '../lib/lead-bot/learningMemory.mjs';
@@ -30,11 +31,19 @@ async function handler(request){
    const learning=learningEnabled(process.env)?await readLearningMemory(db).catch(()=>null):null;
    const supervisor=supervisorEnabled(process.env)?await readSupervisorHistory(db).catch(()=>null):null;
    const training=await readTraining(db).catch(()=>null);
-   return response({quality,learning,supervisor,training,supervisorEnabled:supervisorEnabled(process.env),learningEnabled:learningEnabled(process.env),improvement:buildImprovementPlan(quality,pending),audience:await readAudience(db),questions:pending,content:await readContent(db),config:{enabled:config.enabled,live:config.live,missing:config.missing},sessions:rows.docs.map(doc=>{const d=doc.data();return {id:doc.id,phone:d.phone||'',name:d.data?.customerName||d.profileName||'',mode:d.mode||'bot',stage:d.stage||'service',updatedAt:d.updatedAt||0,data:d.data||{},lastError:d.lastError||'',audienceReason:d.audienceReason||'',lastMessage:d.lastMessage||'',lastAgentReply:d.lastAgentReply||'',leadId:d.leadId||'',pendingQuestion:d.pendingQuestion||'',serviceCatalogs:d.serviceCatalogs||{},supportContext:d.supportContext||null};})});
+   const published=await readPublished(db).catch(()=>null);
+   return response({quality,learning,supervisor,training,published,dynamicEnabled:dynamicEnabled(process.env),supervisorEnabled:supervisorEnabled(process.env),learningEnabled:learningEnabled(process.env),improvement:buildImprovementPlan(quality,pending),audience:await readAudience(db),questions:pending,content:await readContent(db),config:{enabled:config.enabled,live:config.live,missing:config.missing},sessions:rows.docs.map(doc=>{const d=doc.data();return {id:doc.id,phone:d.phone||'',name:d.data?.customerName||d.profileName||'',mode:d.mode||'bot',stage:d.stage||'service',updatedAt:d.updatedAt||0,data:d.data||{},lastError:d.lastError||'',audienceReason:d.audienceReason||'',lastMessage:d.lastMessage||'',lastAgentReply:d.lastAgentReply||'',leadId:d.leadId||'',pendingQuestion:d.pendingQuestion||'',serviceCatalogs:d.serviceCatalogs||{},supportContext:d.supportContext||null};})});
   }
   if(request.method!=='POST')return response({error:'Método no permitido.'},405);
   if(Number(request.headers.get('content-length')||0)>200000)return response({error:'Contenido demasiado grande.'},413);
   const raw=await request.text();if(raw.length>200000)return response({error:'Contenido demasiado grande.'},413);const body=JSON.parse(raw);
+  if(['knowledgePublish','knowledgeDisable','knowledgeRead'].includes(body.action)){
+   try{
+    if(body.action==='knowledgePublish')await publishKnowledge(db,body,uid);
+    if(body.action==='knowledgeDisable')await disableKnowledge(db,body,uid);
+    return response({published:await readPublished(db),dynamicEnabled:dynamicEnabled(process.env)});
+   }catch(e){const errors={'knowledge-invalid':'Solicitud inválida.','knowledge-alias-invalid':'Usa de 1 a 12 preguntas informativas completas, sin fechas, reservas, pagos ni datos privados.','knowledge-source-invalid':'La propuesta debe estar aprobada, vigente y ser de conocimiento.','knowledge-alias-conflict':'Una pregunta ya pertenece a otro conocimiento activo. Desactívalo o usa otra pregunta.','knowledge-asset-invalid':'El activo no coincide exactamente con un ID o nombre único activo del CRM.','knowledge-asset-alias':'Incluye el nombre exacto del activo en cada pregunta.','knowledge-limit':'Límite de 60 conocimientos alcanzado.'};return response({error:errors[e.message]||'No fue posible gestionar el conocimiento.'},errors[e.message]?400:503);}
+  }
   if(['trainingSync','trainingCreate','trainingReview'].includes(body.action)){
    try{
     if(body.action==='trainingSync'){const sync=await syncTraining(db);return response({sync,training:await readTraining(db)});}

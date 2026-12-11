@@ -32,7 +32,7 @@ test('voice to text and conversion through actual drain plus operational reactiv
  'audience':"export const audienceRef=()=>null,contactRef=()=>null;",
  'content':"export const readContent=async()=>({active:{schema:3}});",
  'security':"export const hash=s=>s;",
- 'flow':"export const freshSession=()=>({}),stepSession=s=>({session:{...s,stage:'availability_search'},availability:true,reply:'',messages:[],handoff:false}),leadProjection=s=>({botNeedsHuman:s.mode==='human'}),newCommercialRequest=()=>false,commercialService=()=>'';"
+ 'flow':"export const freshSession=()=>({mode:'bot',stage:'service',data:{}}),stepSession=s=>({session:{...s,serviceKey:s.serviceKey||'car',stage:'availability_search'},availability:true,reply:'',messages:[],handoff:false}),leadProjection=s=>({botNeedsHuman:s.mode==='human'}),newCommercialRequest=()=>false,commercialService=()=>'';"
  };
  for(const [name,body] of Object.entries(stubs))await writeFile(join(dir,name+'.mjs'),body);
  const transformed=source.replace("from './inboundMedia.mjs'","from '"+new URL('../lib/lead-bot/inboundMedia.mjs',import.meta.url).href+"'").replace("from './lifecycle.mjs'","from '"+new URL('../lib/lead-bot/lifecycle.mjs',import.meta.url).href+"'").replace("from './conversion.mjs'","from '"+realConversion+"'").replace("from '../../src/modules/leadBot/flow.mjs'","from './flow.mjs'");
@@ -118,5 +118,14 @@ test('voice to text and conversion through actual drain plus operational reactiv
  inbound('guest-pool','¿Tiene piscina?');await drain(db,'s',opts);assert.equal(sent.at(-1),'Sí, tiene piscina.');
  inbound('guest-incident','No funciona el aire acondicionado');await drain(db,'s',opts);assert.match(sent.at(-1),/Lamentamos el inconveniente/);assert.equal(map.get(state).guestIncident.status,'pending');assert.equal(map.get(state).mode,'human');
  const afterIncident=sent.length;inbound('guest-incident-repeat','El aire acondicionado no enfría');await drain(db,'s',opts);assert.equal(sent.length,afterIncident);
+ // Regressions: a self-reported lodging guest can explicitly request a vehicle by text or voice.
+ const guestState=clone(map.get(state));
+ inbound('guest-new-car','Necesito un vehículo del 15 de diciembre a las 10 am al 18 de diciembre a las 10 am');
+ await drain(db,'s',opts);assert.equal(map.get(state).mode,'bot');assert.match(sent.at(-1),/catalogo=/);assert.equal(map.get(state).guestIncident.status,'pending');
+ map.set(state,guestState);
+ attachment('guest-new-car-audio','audio');let guestCalls=0;
+ globalThis.fetch=async()=>{guestCalls++;if(guestCalls===1)return Response.json({id:'123456789',download_url:'https://api.kapso.ai/meta/whatsapp/media_download?token=temp',mime_type:'audio/ogg'});if(guestCalls===2)return new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'audio/ogg'}});return Response.json({text:'Necesito un vehículo del 15 de diciembre a las 10 am al 18 de diciembre a las 10 am'});};
+ await drain(db,'s',opts);assert.equal(guestCalls,3);assert.equal(map.get(state).mode,'bot');assert.match(sent.at(-1),/catalogo=/);
+
  }finally{globalThis.fetch=savedFetch;await rm(dir,{recursive:true,force:true});}
 });

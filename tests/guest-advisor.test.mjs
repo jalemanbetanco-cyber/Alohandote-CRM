@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {guideGuestContext,activeGuestContext,guestAdvisorIntent,readGuestAdvice} from '../lib/lead-bot/lifecycle.mjs';
+import {guideGuestContext,activeGuestContext,guestAdvisorIntent,readGuestAdvice,lifecycleDecision} from '../lib/lead-bot/lifecycle.mjs';
 const now=Date.UTC(2026,11,10,18);
 const guide={type:'text',text:'🛂 Datos para autorización de ingreso\nAlojamiento: Puerto Banus, K-22, Lecheria\nDesde: 18/01/2027\nHasta: 22/01/2027\nCanal de reserva: Airbnb\nNombre y apellido: Persona de prueba\nCédula: V-12345678\nVehículo: Ford\nPlaca: ABC123'};
 const g=guideGuestContext(guide,now),s={mode:'human',guestContext:g};
@@ -29,3 +29,5 @@ test('equipped kitchen convention applies to Villamar and other properties',asyn
  assert.equal(await readGuestAdvice(db([{name:'Villamar B-80',equippedKitchen:true}]),villamar),'Sí, cuentas con los utensilios necesarios para cocinar cómodamente.');
  assert.match(await readGuestAdvice(db([{name:'Villamar B-80',equippedKitchen:false}]),villamar),/confirmarte los utensilios/);
 });
+
+test('new car enquiry without verb alquilar escapes guest mode',()=>{const e={type:'text',text:'Necesito un vehículo del 15 de diciembre a las 10 am al 18 de diciembre a las 10 am'};assert.equal(guestAdvisorIntent(s,e,now),null);assert.equal(lifecycleDecision({...s,lifecycleHint:{kind:'service_coordination',at:now}},e,{signals:[],uncertain:false},now).route,'commercial');});

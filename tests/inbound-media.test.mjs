@@ -93,3 +93,5 @@ test('A60 without fleet number matches only unique candidate or asks for exact u
  assert.equal(visualSelectionDecision(session,e,{...result,label:'Dongfeng A60 sincrónico'},now),null);
  assert.equal(visualSelectionDecision({...session,data:{availabilityProposal:{...session.data.availabilityProposal,items:[item,duplicate]}}},e,result,now).kind,'clarify');
 });
+
+test('guest audio exception respects manual lock, human inactivity and images',async()=>{const guest={mode:'human',guestContext:{source:'guide-self-reported',endDate:'2027-01-22'}};const now=Date.UTC(2026,11,10);const e={...audio,at:now};for(const session of [{...guest,humanPauseReason:'manual-lock'},{...guest,lastHumanAt:now-120000},{...guest,lastError:'uncertain'},{...guest,supportContext:{status:'pending',reason:'payment'}}]){let calls=0;assert.equal((await run(e,async()=>{calls++},session)).status,'protected');assert.equal(calls,0);}const m=mock(e,{text:'Necesito un vehículo'});assert.equal((await run(e,m.fetcher,guest)).status,'text');let calls=0;assert.equal((await run(image,async()=>{calls++},guest)).status,'protected');assert.equal(calls,0);});

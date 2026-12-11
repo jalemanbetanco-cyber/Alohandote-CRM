@@ -11,4 +11,18 @@ test('guest context persists through future stay and expires after checkout',()=
 test('utensils available question is not a sales intent',()=>assert.deepEqual(guestAdvisorIntent(s,query,now).topics,['kitchen']));
 test('new cross-service rental or separate booking may remain commercial',()=>{for(const text of ['Necesito alquilar un vehículo','Quiero otra reserva de alojamiento para otra persona'])assert.equal(guestAdvisorIntent(s,{type:'text',text},now),null)});
 test('payment, urgent issues and access secrets stay human',()=>{for(const text of ['Dame la clave de ingreso','No funciona la cocina','Ya pagué'])assert.equal(guestAdvisorIntent(s,{type:'text',text},now).followup,true)});
-test('read only exact property and verified utensils',async()=>{const intent=guestAdvisorIntent(s,query,now);assert.match(await readGuestAdvice(db([{name:'Puerto Banús K22',equippedKitchen:true,equipmentExtra:'Utensilios de cocina, vajilla'}]),intent),/Dispone de utensilios/);assert.equal(await readGuestAdvice(db([{name:'Puerto Banús K23',equippedKitchen:true}]),intent),'');assert.match(await readGuestAdvice(db([{name:'Puerto Banús K22',equippedKitchen:true}]),intent),/confirmarte los utensilios/);assert.equal(await readGuestAdvice(db([{name:'Puerto Banús K22',equippedKitchen:true},{name:'Puerto Banús K22',equippedKitchen:true}]),intent),'')});
+test('read only exact property and verified utensils',async()=>{const intent=guestAdvisorIntent(s,query,now);assert.match(await readGuestAdvice(db([{name:'Puerto Banús K22',equippedKitchen:true,equipmentExtra:'Utensilios de cocina, vajilla'}]),intent),/Sí, cuentas con los utensilios necesarios/);assert.equal(await readGuestAdvice(db([{name:'Puerto Banús K23',equippedKitchen:true}]),intent),'');assert.equal(await readGuestAdvice(db([{name:'Puerto Banús K22',equippedKitchen:true}]),intent),'Sí, cuentas con los utensilios necesarios para cocinar cómodamente.');assert.match(await readGuestAdvice(db([{name:'Puerto Banús K22',equippedKitchen:true,equipmentExtra:'Sin utensilios'}]),intent),/confirmarte los utensilios/);assert.equal(await readGuestAdvice(db([{name:'Puerto Banús K22',equippedKitchen:true},{name:'Puerto Banús K22',equippedKitchen:true}]),intent),'')});
+
+test('compound amenities are answered once, check-in and check-out natural phrasing recognized',async()=>{
+ const asset={name:'Puerto Banús K22',wifi:true,hotWater:true,checkInTime:'14:00',checkOutTime:'12:00'};
+ const intent=t=>guestAdvisorIntent(s,{type:'text',text:t},now);
+ assert.equal(await readGuestAdvice(db([asset]),intent('¿Tiene Wi-Fi y agua caliente?')),'Sí, tiene wifi y agua caliente.');
+ assert.equal(await readGuestAdvice(db([asset]),intent('¿A qué hora puedo ingresar?')),'La hora de entrada es 14:00 (hora de Venezuela).');
+ assert.equal(await readGuestAdvice(db([asset]),intent('¿A qué hora debo salir?')),'La hora de salida es 12:00 (hora de Venezuela).');
+ assert.match(await readGuestAdvice(db([{...asset,checkInTime:''}]),intent('¿A qué hora puedo ingresar?')),/confirmarte el horario de entrada/);
+});
+test('incident classified before ordinary amenity query',()=>{for(const text of ['No funciona el aire acondicionado','El aire acondicionado no enfría'])assert.equal(guestAdvisorIntent(s,{type:'text',text},now).incident,'aire acondicionado')});
+test('no owner confirmation is inferred for other properties',async()=>{
+ const intent=guestAdvisorIntent({...s,guestContext:{...g,property:'Puerto Banús K23'}},query,now);
+ assert.match(await readGuestAdvice(db([{name:'Puerto Banús K23',equippedKitchen:true}]),intent),/confirmarte los utensilios/);
+});

@@ -105,12 +105,18 @@ test('voice to text and conversion through actual drain plus operational reactiv
 
  // Guest form and follow-up must bypass commercial intake.
  map.set(state,{mode:'bot',stage:'options_sent',serviceKey:'car',cycle:4,data:{},lastError:''});
- map.set('accommodations/k22',{name:'Puerto Banús K22',equippedKitchen:true,equipmentExtra:'Utensilios de cocina, vajilla'});
+ map.set('accommodations/k22',{name:'Puerto Banús K22',equippedKitchen:true,wifi:true,hotWater:true,pool:true,checkInTime:'14:00'});
  inbound('guest-guide','Datos para autorización de ingreso\nAlojamiento: Puerto Banus, K-22, Lecheria\nDesde: 18/01/2027\nHasta: 22/01/2027\nCanal de reserva: Airbnb\nCédula: V-12345678');
  await drain(db,'s',opts);
- assert.equal(map.get(state).guestContext.endDate,'2027-01-22');assert.doesNotMatch(JSON.stringify(map.get(state).guestContext),/12345678/);assert.match(sent.at(-1),/coordinación/);
+ assert.equal(map.get(state).guestContext.endDate,'2027-01-22');assert.doesNotMatch(JSON.stringify(map.get(state).guestContext),/12345678/);assert.match(sent.at(-1),/gestionar tu ingreso/);
  inbound('guest-kitchen','Ok gracias, una pregunta utensilios para cocinar tiene disponible el apartamento??');
  await drain(db,'s',opts);
- assert.match(sent.at(-1),/Dispone de utensilios/);assert.doesNotMatch(sent.at(-1),/catalogo=|fechas buscas/);assert.equal(map.get(state).mode,'human');
+ assert.match(sent.at(-1),/Sí, cuentas con los utensilios necesarios/);assert.doesNotMatch(sent.at(-1),/catalogo=|fechas buscas/);assert.equal(map.get(state).mode,'human');
+
+ inbound('guest-wifi','¿Tiene Wi-Fi y agua caliente?');await drain(db,'s',opts);assert.equal(sent.at(-1),'Sí, tiene wifi y agua caliente.');
+ inbound('guest-checkin','¿A qué hora puedo ingresar?');await drain(db,'s',opts);assert.match(sent.at(-1),/14:00/);
+ inbound('guest-pool','¿Tiene piscina?');await drain(db,'s',opts);assert.equal(sent.at(-1),'Sí, tiene piscina.');
+ inbound('guest-incident','No funciona el aire acondicionado');await drain(db,'s',opts);assert.match(sent.at(-1),/Lamentamos el inconveniente/);assert.equal(map.get(state).guestIncident.status,'pending');assert.equal(map.get(state).mode,'human');
+ const afterIncident=sent.length;inbound('guest-incident-repeat','El aire acondicionado no enfría');await drain(db,'s',opts);assert.equal(sent.length,afterIncident);
  }finally{globalThis.fetch=savedFetch;await rm(dir,{recursive:true,force:true});}
 });

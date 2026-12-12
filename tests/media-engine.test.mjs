@@ -146,6 +146,12 @@ test('voice to text and conversion through actual drain plus operational reactiv
   const count=sent.length;inbound('faq-human-'+i,q);await drain(db,'s',faqOpts);assert.equal(sent.length,count+1);assert.equal(sent.at(-1),answer);assert.equal(map.get(state).mode,'human');assert.deepEqual(map.get(state).supportContext,paused.supportContext);assert.equal(map.get(state).serviceKey,'lodging');assert.equal(map.get('leadBotEvents/faq-human-'+i).knowledgeRef.variant,i);
  }
  assert.equal([...map.values()].filter(x=>x.kind==='learning-event'&&x.knowledge?.id===kid).length,3);
+ const semOpts={...faqOpts,env:{...faqOpts.env,BOT_SEMANTIC_KNOWLEDGE_ENABLED:'true',BOT_LEARNING_TEST_PHONES:'56912345678'}};
+ const countBefore=sent.length;inbound('semantic-faq','¿Me pueden dejar el auto cuando aterrice?');await drain(db,'s',semOpts);
+ assert.equal(sent.length,countBefore+1);assert.equal(sent.at(-1),answer);assert.equal(map.get(state).mode,'human');assert.deepEqual(map.get(state).supportContext,paused.supportContext);
+ assert.equal(map.get('leadBotEvents/semantic-faq').knowledgeRef.match,'semantic');assert.equal(map.get('leadBotEvents/semantic-faq').knowledgeRef.variant,-1);
+ assert.equal([...map.values()].filter(x=>x.kind==='learning-event'&&x.knowledge?.match==='semantic').length,1);
+
  for(const [id,guard] of [['lock',{humanPauseReason:'manual-lock'}],['quiet',{lastHumanAt:now-60000}],['error',{lastError:'uncertain'}]]){
   map.set(state,{...paused,...guard});const count=sent.length;inbound('faq-'+id,'¿Entregan los vehículos en el aeropuerto?');await drain(db,'s',faqOpts);assert.equal(sent.length,count);
  }

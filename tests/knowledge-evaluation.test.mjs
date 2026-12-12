@@ -31,3 +31,11 @@ test('bounded read queries at most 1001 rows',async()=>{
  let max=0;const q={where:()=>q,orderBy:()=>q,limit:n=>{max=n;return q;},get:async()=>({docs:Array.from({length:1001},()=>({data:()=>row('bot',-1000)}))})};
  const db={collection:()=>({doc:()=>({collection:()=>q})})};const r=await readKnowledgeEvaluation(db,{entries:[pub]},now);assert.equal(max,1001);assert.equal(r.sampleSize,1000);assert.equal(r.truncated,true);
 });
+test('semantic metrics are separate from existing exact counts and never attributed to a published variant',()=>{
+ const semantic={...k,variant:-1,match:'semantic'};
+ const r=evaluateKnowledge([row('bot',-2000,{knowledge:k}),row('bot',-1000,{knowledge:semantic})],[pub],now);
+ assert.equal(r.uses,2);assert.equal(r.exact,1);assert.equal(r.semantic,1);assert.equal(r.items[0].exact,1);assert.equal(r.items[0].semantic,1);assert.deepEqual(r.items[0].variants.map(v=>v.uses),[1,0]);
+ const item={id:'private-id',phone:'56912345678',at:now,type:'bot_reply',text:'Sí',knowledgeRef:semantic,knowledgeTopic:'delivery'};
+ assert.deepEqual(learningRecord(item,env,now).data.knowledge,semantic);
+ assert.equal(learningRecord({...item,knowledgeRef:{...semantic,variant:1}},env,now).data.knowledge,undefined);
+});

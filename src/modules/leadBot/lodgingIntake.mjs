@@ -39,7 +39,16 @@ export function parseLodgingDates(input,{now=new Date(),previous={}}={}){
  if(previous.dateChoice&&/^(?:(?:es|seria|la)\s+)?1\s+noche[.!]?$/.test(numeric(n)))return finish({...previous.dateChoice});
  if(previous.dateChoice&&/^(fechas|entrada y salida)$/.test(n))return finish({...previous.dateChoice});
  if(previous.dateChoice&&/^(noches|las noches)$/.test(n))return finish({startDate:previous.dateChoice.startDate,endDate:addDays(previous.dateChoice.endDate,1)});
- let source=input;
+ // Fechas de alojamiento en hora venezolana, incluso si el servidor ya cambió de día.
+ const pair=n.match(/^(?:(?:entrada|ingreso|desde|para) )?hoy(?: (?:dia |el )?(\d{1,2}))?[, ]+(?:y |con )?(?:salida|salgo|hasta|al)(?: el)?[: ]+(\d{1,2})[.! ]*$/);
+ if(pair){
+  const day=Number(pair[2]);
+  if(pair[1]&&Number(pair[1])!==Number(today.slice(-2)))return {recognized:true,data:{},error:'¿Me confirmas las fechas de entrada y salida con día y mes?'};
+  const end=day>0&&day<=31&&Array.from({length:31},(_,i)=>addDays(today,i+1)).find(d=>Number(d.slice(-2))===day);
+  if(!end||day===Number(today.slice(-2))||(day<Number(today.slice(-2))&&Number(today.slice(-2))<28))return {recognized:true,data:{startDate:today},error:'¿Qué día y mes deseas salir?'};
+  return finish({startDate:today,endDate:end});
+ }
+ let source=typeof input==='string'?input.replace(/\b(\d{1,2})\\(\d{1,2})(?:\\(\d{4}))?\b/g,(_,d,m,y)=>d+'/'+m+(y?'/'+y:'')):input;
  if(/\b\d{1,2}\s*[-–]\s*\d{1,2}\s*(?:personas?|huesped(?:es)?)\b/.test(n))return {data:base,error:'Para mostrarte alojamientos con la capacidad adecuada, necesito un total exacto. ¿Cuántas personas se hospedarán?',recognized:true};
  if(/^\d{1,2}$/.test(n)&&!!base.startDate!==!!base.endDate){const reference=base.startDate||base.endDate;source=`${base.startDate?'salida':'entrada'} ${n}/${reference.slice(5,7)}/${reference.slice(0,4)}`;}
  const parsed=parseNaturalRequest(source,{now,previous:base,service:'lodging'});

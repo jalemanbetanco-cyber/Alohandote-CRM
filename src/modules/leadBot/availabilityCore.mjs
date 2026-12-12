@@ -141,9 +141,22 @@ export function recordMatches(a,r){
 }
 export function lodgingRows(assets,records,query){
  // A live block with no identifiable property cannot be safely assigned: review manually.
- const unknown=records.filter(r=>!isReservationReleasedFromCalendar(r)&&!assets.some(a=>recordMatches(a,r)));
+ const assetIds=new Set(assets.map(asset=>String(asset.id)));
+ const linkedIdsByRecord=new Map();
+ const unknown=new Set();
+ for(const record of records){
+  if(isReservationReleasedFromCalendar(record))continue;
+  // A recognized property ID takes precedence over a shared residence name.
+  const linkedIds=[record.accommodationId,record.lodgingId,record.propertyId]
+   .filter(Boolean).map(String).filter(id=>assetIds.has(id));
+  if(linkedIds.length)linkedIdsByRecord.set(record,new Set(linkedIds));
+  else if(!assets.some(asset=>recordMatches(asset,record)))unknown.add(record);
+ }
  return assets.filter(a=>a.active!==false&&Number(a.maxCapacity)>=query.people).map(a=>{
-  const matches=r=>recordMatches(a,r)||unknown.includes(r);
+  const matches=record=>{
+   const linkedIds=linkedIdsByRecord.get(record);
+   return linkedIds?linkedIds.has(String(a.id)):unknown.has(record)||recordMatches(a,record);
+  };
   const conflicts=records.filter(matches).filter(r=>!isReservationReleasedFromCalendar(r)).filter(r=>{
    // Conservative: malformed blocks and all maintenance require human review.
    const start=r.startDate||r.checkInDate||r.checkIn||r.arrivalDate;

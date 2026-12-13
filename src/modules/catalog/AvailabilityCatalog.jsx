@@ -1,4 +1,4 @@
-import {prepareCatalogItems,readCatalogContact,saveCatalogContact} from './catalogPreparation.mjs';
+import {prepareCatalogItems} from './catalogPreparation.mjs';
 import {carCatalogItem} from './vehicleCore.mjs';
 import {AccommodationEditor} from './AccommodationEditor';
 import {useEffect,useRef,useState} from 'react';
@@ -8,8 +8,8 @@ import {db,storage,isFirebaseReady} from '../../firebase';
 import {CATALOG_COLLECTION,CATALOG_LIMIT,catalogShareWhatsAppUrl,catalogShareMessage,catalogText,catalogHttps,catalogMaps,catalogPrice,catalogMoney,catalogTime,catalogDate,catalogProfile,catalogPhotoSources,catalogItem,catalogSnapshot,catalogToken,catalogLink,catalogYoutube} from './catalogCore.mjs';
 import './availabilityCatalog.css';
 
-const PHONE = '584146431415';
-const contactStorage=()=>{try{return window.localStorage;}catch{return null;}};
+const COMMERCIAL_PHONE = '584248639102';
+const catalogContactLink = message => 'https://wa.me/' + COMMERCIAL_PHONE + '?text=' + encodeURIComponent(message);
 const explainError = error => String(error?.code || '').includes('permission') || String(error?.code || '').includes('unauthorized')
   ? 'Firebase no permitió guardar. Revisa las reglas del catálogo y los permisos de tu usuario. Para subir archivos se usan los permisos de Guías digitales.'
   : error?.message || 'No se pudo completar la operación. Intenta de nuevo.';
@@ -50,10 +50,9 @@ function CatalogDetailDialog({item,section,onClose}) {
     </div>
   </dialog>;
 }
-function CatalogStayCard({item,dates,currency,phone,onDetail}) {
+function CatalogStayCard({item,dates,currency,onDetail}) {
   const [failedPhoto,setFailedPhoto]=useState(false);
   const message=`Hola, me interesa ${item.name} del ${catalogDate(dates.startDate)} al ${catalogDate(dates.endDate)} para ${dates.people} huésped(es). Precio final de la propuesta: ${catalogMoney(item.finalPrice,currency)}.`;
-  const contact=phone?`https://wa.me/${phone}?text=${encodeURIComponent(message)}`:'';
   return <article className="ac-stay">
     {item.photos[0]&&!failedPhoto?<button type="button" className="ac-cover-button" onClick={()=>onDetail('photos')} aria-label={`Ver fotos de ${item.name}`}><img className="ac-cover" src={item.coverUrl || item.photos[0]} alt={item.name} loading="lazy" decoding="async" onError={()=>setFailedPhoto(true)}/><span className="ac-photo-badge">▧ {item.photos.length} foto{item.photos.length===1?'':'s'}</span></button>:<div className="ac-cover ac-cover-empty">🏡<span>{failedPhoto?'Foto no disponible':'Fotos por confirmar'}</span></div>}
     <div className="ac-stay-body"><h2>{item.name}</h2><div className="ac-location-row"><p className="ac-location">{item.location||'Ubicación por confirmar'}</p>{item.mapsUrl?<a className="ac-map-link" href={item.mapsUrl} target="_blank" rel="noopener noreferrer" aria-label={`Ver ubicación de ${item.name} en Google Maps`}>📍 Ver ubicación <span aria-hidden="true">↗</span></a>:<span className="ac-map-missing">📍 Ubicación por confirmar</span>}</div>
@@ -65,11 +64,11 @@ function CatalogStayCard({item,dates,currency,phone,onDetail}) {
       {item.videoUrl&&<button type="button" onClick={()=>onDetail('video')}><span aria-hidden="true">▷</span> Ver video recorrido</button>}
       <button type="button" onClick={()=>onDetail('equipment')}><span aria-hidden="true">☷</span> Equipamiento</button>
     </nav>
-    {contact&&<a className="ac-button ac-primary" href={contact} target="_blank" rel="noopener noreferrer">Me interesa <span aria-hidden="true">↗</span></a>}
+    <a className="ac-button ac-primary" href={catalogContactLink(message)} target="_blank" rel="noopener noreferrer">Me interesa <span aria-hidden="true">↗</span></a>
     </div>
   </article>;
 }
-function CatalogCarCard({item,dates,currency,phone,onDetail,quotePending=false,travelDestination=''}) {
+function CatalogCarCard({item,dates,currency,onDetail,quotePending=false,travelDestination=''}) {
  const [failed,setFailed]=useState(false);
  const message=quotePending?`Hola, me interesa ${item.name} para viajar a ${travelDestination}, del ${catalogDate(dates.startDate)} ${dates.deliveryTime||''} al ${catalogDate(dates.endDate)} ${dates.returnTime||''}, ${dates.days} día(s). Solicito cotización de viaje.`:`Hola, me interesa ${item.name} del ${catalogDate(dates.startDate)} ${dates.deliveryTime||''} al ${catalogDate(dates.endDate)} ${dates.returnTime||''}, ${dates.days} día(s). Precio final de la propuesta: ${catalogMoney(item.finalPrice,currency)}.`;
  return <article className="ac-stay ac-car">
@@ -79,7 +78,7 @@ function CatalogCarCard({item,dates,currency,phone,onDetail,quotePending=false,t
   <div className="ac-times"><div><span>Entrega</span><strong>{catalogDate(dates.startDate)} {dates.deliveryTime||''}</strong></div><div><span>Devolución</span><strong>{catalogDate(dates.endDate)} {dates.returnTime||''}</strong></div></div>
   {(item.location||item.mapsUrl)&&<div className="ac-location-row"><p className="ac-location">{item.location||'Punto de entrega'}</p>{item.mapsUrl&&<a className="ac-map-link" href={item.mapsUrl} target="_blank" rel="noopener noreferrer" aria-label={`Ver punto de entrega de ${item.name} en Google Maps`}>📍 Punto de entrega ↗</a>}</div>}
   <nav className="ac-card-actions" aria-label={`Explorar ${item.name}`}>{item.photos.length>0&&<button type="button" onClick={()=>onDetail('photos')}><span aria-hidden="true">▧</span> Ver fotos</button>}{item.videoUrl&&<button type="button" onClick={()=>onDetail('video')}><span aria-hidden="true">▷</span> Ver video recorrido</button>}<button type="button" onClick={()=>onDetail('equipment')}><span aria-hidden="true">☷</span> Equipamiento</button></nav>
-  {phone&&<a className="ac-button ac-primary" href={`https://wa.me/${phone}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer">{quotePending?'Solicitar cotización para este viaje ↗':'Me interesa este vehículo ↗'}</a>}</div>
+  <a className="ac-button ac-primary" href={catalogContactLink(message)} target="_blank" rel="noopener noreferrer">{quotePending?'Solicitar cotización para este viaje ↗':'Me interesa este vehículo ↗'}</a></div>
  </article>;
 }
 export function CatalogPage({catalog,preview=false}) {
@@ -91,10 +90,10 @@ export function CatalogPage({catalog,preview=false}) {
   const cars=catalog.assetType==='cars',travel=cars&&catalog.quotePending===true;
   const duration=cars?catalog.dates.days:catalog.dates.nights;
   const selected=detail?catalog.items.find(item=>item.id===detail.id):null;
-  if(expired)return <div className="ac-public ac-message"><h1>Esta propuesta venció</h1><p>Contacta a Alohandote para actualizar precios y disponibilidad.</p><a className="ac-button" href={`https://wa.me/${catalog.contactPhone}?text=${encodeURIComponent(cars?'Hola, necesito actualizar mi propuesta de vehículo.':'Hola, necesito actualizar mi propuesta de alojamiento.')}`}>Consultar nuevamente</a></div>;
+  if(expired)return <div className="ac-public ac-message"><h1>Esta propuesta venció</h1><p>Contacta a Alohandote para actualizar precios y disponibilidad.</p><a className="ac-button" href={catalogContactLink(cars?'Hola, necesito actualizar mi propuesta de vehículo.':'Hola, necesito actualizar mi propuesta de alojamiento.')}>Consultar nuevamente</a></div>;
   return <div className="ac-public"><style>{'body{margin:0}'}</style><header className="ac-public-header"><a className="ac-brand" href="#catalogo">Alohandote<span>{cars?'Renta Car':'Alojamientos'}</span></a>{preview&&<span className="ac-preview-tag">Vista previa</span>}</header>
     <main id="catalogo" className="ac-public-main"><section className="ac-intro"><h1>{travel?'Vehículos para tu viaje':'Opciones disponibles'}</h1>{travel&&<p>Destino: {catalog.travelDestination}. La tarifa del recorrido se confirma con nuestro equipo.</p>}<div className="ac-date-summary"><span>{catalogDate(catalog.dates.startDate)} → {catalogDate(catalog.dates.endDate)}</span><span>{duration} {cars?'día':'noche'}{duration===1?'':'s'}{!(cars&&catalog.botTiming)&&<> · {catalog.dates.people} {cars?'pasajero':'huésped'}{catalog.dates.people===1?'':cars?'s':'es'}</>}</span></div></section>{/* bot189-car-timing */}<div className="ac-options-heading"><h2>{catalog.items.length} {cars?'vehículo':'alojamiento'}{catalog.items.length===1?'':'s'} para elegir</h2></div>
-    <div className="ac-public-grid">{catalog.items.map(item=>cars?<CatalogCarCard key={item.id} item={item} dates={{...catalog.dates,...catalog.botTiming}} currency={catalog.currency} phone={catalog.contactPhone} quotePending={travel} travelDestination={catalog.travelDestination} onDetail={section=>setDetail({id:item.id,section})}/>:<CatalogStayCard key={item.id} item={item} dates={catalog.dates} currency={catalog.currency} phone={catalog.contactPhone} onDetail={section=>setDetail({id:item.id,section})}/>)}</div><footer className="ac-public-footer">Alohandote · {cars?'Tu alquiler, más sencillo.':'Tu estadía, más sencilla.'}</footer></main>
+    <div className="ac-public-grid">{catalog.items.map(item=>cars?<CatalogCarCard key={item.id} item={item} dates={{...catalog.dates,...catalog.botTiming}} currency={catalog.currency} quotePending={travel} travelDestination={catalog.travelDestination} onDetail={section=>setDetail({id:item.id,section})}/>:<CatalogStayCard key={item.id} item={item} dates={catalog.dates} currency={catalog.currency} onDetail={section=>setDetail({id:item.id,section})}/>)}</div><footer className="ac-public-footer">Alohandote · {cars?'Tu alquiler, más sencillo.':'Tu estadía, más sencilla.'}</footer></main>
     {selected&&<CatalogDetailDialog key={`${selected.id}-${detail.section}`} item={selected} section={detail.section} onClose={()=>setDetail(null)}/>}
   </div>;
 }
@@ -112,7 +111,7 @@ export function AvailabilityCatalogPublic({token}) {
       const cars=data.assetType==='cars',travel=cars&&data.quotePending===true;
       if(travel&&data.items.some(item=>item.quotePending!==true||item.finalPrice!==null))throw new Error('Catálogo de viaje no válido');
       const items=data.items.map(item=>cars?carCatalogItem({...item,passengerCapacity:item.capacity,equipmentExtra:item.equipment,tourVideoUrl:item.videoUrl},item.finalPrice,Array.isArray(item.photos)?item.photos:[],{quotePending:travel}):catalogItem({...item,catalogDetails:item},item.finalPrice,Array.isArray(item.photos)?item.photos:[]));
-      const catalog=catalogSnapshot({query:data.dates,currency:data.currency,contactPhone:data.contactPhone,items,assetType:cars?'cars':'lodging',quotePending:travel,travelDestination:data.travelDestination});
+      const catalog=catalogSnapshot({query:data.dates,currency:data.currency,contactPhone:COMMERCIAL_PHONE,items,assetType:cars?'cars':'lodging',quotePending:travel,travelDestination:data.travelDestination});
       setState({status:'ready',catalog:{...catalog,botTiming:cars&&/^([01]\d|2[0-3]):[0-5]\d$/.test(data.botTiming?.deliveryTime||'')&&/^([01]\d|2[0-3]):[0-5]\d$/.test(data.botTiming?.returnTime||'')?{deliveryTime:data.botTiming.deliveryTime,returnTime:data.botTiming.returnTime}:null,createdAt:catalogText(data.createdAt,40),expiresAt:catalogText(data.expiresAt,40),requiresConfirmation:data.requiresConfirmation===true}});
     }).catch(()=>{if(live)setState({status:'error'});});
     return ()=>{live=false;};
@@ -123,9 +122,9 @@ export function AvailabilityCatalogPublic({token}) {
 function CatalogAssetEditor({asset,onSave,onClose,convertHeic,assetType}) {
   return <AccommodationEditor asset={asset} onSave={onSave} onClose={onClose} convertHeic={convertHeic} assetType={assetType}/>;
 }
-export function AvailabilityCatalogBuilder({assets,query,onSaveAsset,canEditDetails=true,initialContact=PHONE,convertHeic,assetType='lodging',contactPreferenceKey='local'}) {
+export function AvailabilityCatalogBuilder({assets,query,onSaveAsset,canEditDetails=true,convertHeic,assetType='lodging'}) {
   const cars=assetType==='cars';
-  const [open,setOpen]=useState(false),[chosen,setChosen]=useState(()=>new Set(assets.slice(0,CATALOG_LIMIT).map(a=>String(a.id)))),[prices,setPrices]=useState({}),[overrides,setOverrides]=useState({}),[currency,setCurrency]=useState('USD'),[phone,setPhone]=useState(()=>readCatalogContact(contactStorage(),contactPreferenceKey,initialContact)),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[published,setPublished]=useState(null),[preview,setPreview]=useState(false),[editing,setEditing]=useState(null);
+  const [open,setOpen]=useState(false),[chosen,setChosen]=useState(()=>new Set(assets.slice(0,CATALOG_LIMIT).map(a=>String(a.id)))),[prices,setPrices]=useState({}),[overrides,setOverrides]=useState({}),[currency,setCurrency]=useState('USD'),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[published,setPublished]=useState(null),[preview,setPreview]=useState(false),[editing,setEditing]=useState(null);
   const lock=useRef(false),current=useRef({assets,query}),photoCache=useRef(new Map()),alive=useRef(true);current.current={assets,query};
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   const availableIds=assets.map(asset=>String(asset.id)).sort().join('|');
@@ -136,11 +135,6 @@ export function AvailabilityCatalogBuilder({assets,query,onSaveAsset,canEditDeta
   },[availableIds]);
   const sharePanel=useRef(null);
   useEffect(()=>{if(published)sharePanel.current?.scrollIntoView?.({behavior:'smooth',block:'nearest'});},[published]);
-  useEffect(()=>{setPhone(readCatalogContact(contactStorage(),contactPreferenceKey,initialContact));setPublished(null);},[contactPreferenceKey,initialContact]);
-  function rememberPhone(){
-    try{const value=saveCatalogContact(contactStorage(),contactPreferenceKey,phone);setPhone(value);setError('');setNotice('Número predeterminado guardado para tu usuario en este navegador.');}
-    catch(cause){setError(cause.message);}
-  }
   const enriched=assets.map(a=>overrides[a.id]?{...a,...overrides[a.id]}:a);
   const selected=enriched.filter(a=>chosen.has(String(a.id)));
   const invalid=()=>{setPublished(null);setNotice('');setError('');};
@@ -158,8 +152,7 @@ export function AvailabilityCatalogBuilder({assets,query,onSaveAsset,canEditDeta
     const selection=selected.map(asset=>({asset,price:prices[asset.id] ?? String(asset.totalPrice ?? 0)}));
     try{
       const drafts=selection.map(({asset,price})=>(cars?carCatalogItem:catalogItem)(asset,price,[]));
-      catalogSnapshot({query:dates,currency,contactPhone:phone,items:drafts,assetType});
-      if(!/^\d{8,15}$/.test(phone.replace(/\D/g,'')))throw new Error('Indica tu WhatsApp con código de país (ejemplo: 584146431415).');
+      catalogSnapshot({query:dates,currency,contactPhone:COMMERCIAL_PHONE,items:drafts,assetType});
       ensureAvailable(ids,dates);
       lock.current=true;setBusy('Preparando fotos…');
       const items=await prepareCatalogItems({
@@ -171,7 +164,7 @@ export function AvailabilityCatalogBuilder({assets,query,onSaveAsset,canEditDeta
         onProgress:(done,total)=>{if(alive.current)setBusy(done<total?`Preparando fotos ${done}/${total}…`:'Verificando datos…');}
       });
       ensureAvailable(ids,dates);
-      const snapshot=catalogSnapshot({query:dates,currency,contactPhone:phone,items,assetType}),token=catalogToken();
+      const snapshot=catalogSnapshot({query:dates,currency,contactPhone:COMMERCIAL_PHONE,items,assetType}),token=catalogToken();
       if(cars&&/^([01]\d|2[0-3]):[0-5]\d$/.test(dates.deliveryTime||'')&&/^([01]\d|2[0-3]):[0-5]\d$/.test(dates.returnTime||''))snapshot.botTiming={deliveryTime:dates.deliveryTime,returnTime:dates.returnTime};
       if(new TextEncoder().encode(JSON.stringify(snapshot)).length>800000)throw new Error('El catálogo supera el tamaño permitido. Selecciona menos alojamientos.');
       setBusy('Generando enlace…');
@@ -188,7 +181,7 @@ export function AvailabilityCatalogBuilder({assets,query,onSaveAsset,canEditDeta
   const shareText=published ? catalogShareMessage(published.catalog,published.url) : '';
   return <section className="ac-builder" aria-label={cars?'Catálogo de vehículos disponibles':'Catálogo de alojamientos disponibles'}><div className="ac-builder-heading"><div><span className="ac-eyebrow">PARA COMPARTIR CON TU CLIENTE</span><h3>{cars?'Un enlace, tus mejores vehículos':'Un enlace, tus mejores opciones'}</h3><p>Selecciona {cars?'vehículos':'alojamientos'} y ajusta el precio final de esta propuesta.</p></div><button type="button" className="ac-button ac-primary" onClick={()=>setOpen(!open)} aria-expanded={open}>{open?'Cerrar catálogo':cars?'Crear catálogo de vehículos':'Crear catálogo para WhatsApp'}</button></div>
     {open && <div className="ac-builder-content"><p className="ac-quiet">{catalogDate(query.startDate)} {cars?query.deliveryTime:''} → {catalogDate(query.endDate)} {cars?query.returnTime:''} · {cars?query.rentalDays:query.nights} {cars?'día(s)':'noche(s)'} · {query.people} {cars?'pasajero(s)':'huésped(es)'}. Los precios editados aquí no cambian las tarifas del activo.</p>
-      <fieldset disabled={Boolean(busy)}><div className="ac-toolbar"><label>Moneda de los precios<select value={currency} onChange={e=>{setCurrency(e.target.value);setPrices(Object.fromEntries(assets.map(asset=>[asset.id,''])));invalid();}}><option value="USD">USD</option><option value="EUR">EUR (€)</option><option value="VES">Bolívares (Bs)</option></select><small>Al cambiarla se limpian los montos para que ingreses el precio en la nueva moneda.</small></label><div className="ac-contact-settings"><label>WhatsApp de contacto<input type="tel" inputMode="tel" autoComplete="tel" maxLength={20} value={phone} onChange={e=>{setPhone(e.target.value);invalid();}}/></label><button type="button" className="ac-button" onClick={rememberPhone}>Guardar como predeterminado</button><small>Con código de país. Puedes cambiarlo para cada propuesta; al guardarlo se recuerda para tu usuario en este navegador.</small></div></div>
+      <fieldset disabled={Boolean(busy)}><div className="ac-toolbar"><label>Moneda de los precios<select value={currency} onChange={e=>{setCurrency(e.target.value);setPrices(Object.fromEntries(assets.map(asset=>[asset.id,''])));invalid();}}><option value="USD">USD</option><option value="EUR">EUR (€)</option><option value="VES">Bolívares (Bs)</option></select><small>Al cambiarla se limpian los montos para que ingreses el precio en la nueva moneda.</small></label><div className="ac-contact-settings"><label>WhatsApp comercial<input type="tel" value="0424-8639102" readOnly /></label><small>Las solicitudes del catálogo llegan a este número.</small></div></div>
       <div className="ac-selection-tools"><strong>{selected.length} {cars?'vehículo(s) seleccionado(s)':'alojamiento(s) seleccionado(s)'} · máximo {CATALOG_LIMIT}</strong><button type="button" onClick={()=>{setChosen(new Set(assets.slice(0,CATALOG_LIMIT).map(a=>String(a.id))));invalid();}}>Seleccionar {assets.length>CATALOG_LIMIT?`primeros ${CATALOG_LIMIT}`:'todos'}</button><button type="button" onClick={()=>{setChosen(new Set());invalid();}}>Quitar todos</button></div>
       <div className="ac-builder-list">{enriched.map(asset=>{
         const checked=chosen.has(String(asset.id)),profile=cars?carCatalogItem(asset,0,[]):catalogProfile(asset),photo=asset.photos?.[0]?.thumbnailUrl || catalogPhotoSources(asset)[0];

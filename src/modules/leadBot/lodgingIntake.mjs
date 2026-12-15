@@ -4,6 +4,11 @@ const numbers={cero:0,un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siet
 const numeric=t=>norm(t).replace(new RegExp('\\b('+Object.keys(numbers).join('|')+')\\b','g'),w=>String(numbers[w]));
 export const lodgingDateLabel=v=>v?.split('-').reverse().join('/')||'';
 const addDays=(v,n)=>new Date(Date.parse(v+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+export function lodgingAvailabilityEnquiry(input){
+ const n=norm(input).replace(/\s+/g,' ');
+ if(/\b(?:vendo|venden|vender|venta|compro|comprar|compra|largo plazo|contrato anual|estadia fija|mi (?:reserva|contrato|alojamiento|apartamento|apto|inmueble)|no (?:busco|quiero|necesito|hay)|ya no|problema|reclamo|cancelar|extender|prorrogar)\b/.test(n))return false;
+ return /\b(?:tiene[ns]?|tendra[ns]?|tendria[ns]?|hay|habra|busco|necesito|quisiera) (?:disponibles? )?(?:(?:algun(?:[oa]s?)?|un(?:as?|os)?|otr[oa]s?) )?(?:inmuebles?|apartamentos?|aptos?|alojamientos?|hospedaje|habitaciones?)\b/.test(n);
+}
 export function lodgingGuestCount(input,{embedded=false}={}){
  const raw=norm(input),text=numeric(input);
  if(/\b\d+\s*(?:personas?|huesped(?:es)?)?\s*(?:o|u)\s*\d+\b/.test(text)||/\b\d{1,2}\s*[-–]\s*\d{1,2}\s*(?:personas?|huesped(?:es)?)\b/.test(text))return {count:NaN};

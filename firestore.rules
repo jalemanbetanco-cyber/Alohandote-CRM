@@ -150,11 +150,232 @@ service cloud.firestore {
       allow delete: if isAdmin() || isSupervisor();
     }
 
+    function validGuideDetails(data) {
+      return data.get('guideDetails', {}) is map
+        && data.get('guideDetails', {}).keys().hasOnly([
+          'residence',
+          'floor',
+          'apartment',
+          'parkingNumber',
+          'parkingNotes',
+          'keys',
+          'wifiNetwork',
+          'wifiPassword',
+          'essentials',
+          'poolHours',
+          'poolRules',
+          'trash',
+          'washer',
+          'dryer',
+          'ac',
+          'heater',
+          'waterHours',
+          'water',
+          'pets',
+          'inventory',
+          'hostName',
+          'grill',
+          'apartmentRoute'
+        ])
+        && data.get('guideDetails', {}).get('residence', '') is string
+        && data.get('guideDetails', {}).get('residence', '').size() <= 4000
+        && data.get('guideDetails', {}).get('floor', '') is string
+        && data.get('guideDetails', {}).get('floor', '').size() <= 4000
+        && data.get('guideDetails', {}).get('apartment', '') is string
+        && data.get('guideDetails', {}).get('apartment', '').size() <= 4000
+        && data.get('guideDetails', {}).get('parkingNumber', '') is string
+        && data.get('guideDetails', {}).get('parkingNumber', '').size() <= 4000
+        && data.get('guideDetails', {}).get('parkingNotes', '') is string
+        && data.get('guideDetails', {}).get('parkingNotes', '').size() <= 4000
+        && data.get('guideDetails', {}).get('keys', '') is string
+        && data.get('guideDetails', {}).get('keys', '').size() <= 4000
+        && data.get('guideDetails', {}).get('wifiNetwork', '') is string
+        && data.get('guideDetails', {}).get('wifiNetwork', '').size() <= 4000
+        && data.get('guideDetails', {}).get('wifiPassword', '') is string
+        && data.get('guideDetails', {}).get('wifiPassword', '').size() <= 4000
+        && data.get('guideDetails', {}).get('essentials', '') is string
+        && data.get('guideDetails', {}).get('essentials', '').size() <= 4000
+        && data.get('guideDetails', {}).get('poolHours', '') is string
+        && data.get('guideDetails', {}).get('poolHours', '').size() <= 4000
+        && data.get('guideDetails', {}).get('poolRules', '') is string
+        && data.get('guideDetails', {}).get('poolRules', '').size() <= 4000
+        && data.get('guideDetails', {}).get('trash', '') is string
+        && data.get('guideDetails', {}).get('trash', '').size() <= 4000
+        && data.get('guideDetails', {}).get('washer', '') is string
+        && data.get('guideDetails', {}).get('washer', '').size() <= 4000
+        && data.get('guideDetails', {}).get('dryer', '') is string
+        && data.get('guideDetails', {}).get('dryer', '').size() <= 4000
+        && data.get('guideDetails', {}).get('ac', '') is string
+        && data.get('guideDetails', {}).get('ac', '').size() <= 4000
+        && data.get('guideDetails', {}).get('heater', '') is string
+        && data.get('guideDetails', {}).get('heater', '').size() <= 4000
+        && data.get('guideDetails', {}).get('waterHours', '') is string
+        && data.get('guideDetails', {}).get('waterHours', '').size() <= 4000
+        && data.get('guideDetails', {}).get('water', '') is string
+        && data.get('guideDetails', {}).get('water', '').size() <= 4000
+        && data.get('guideDetails', {}).get('pets', '') is string
+        && data.get('guideDetails', {}).get('pets', '').size() <= 4000
+        && data.get('guideDetails', {}).get('inventory', '') is string
+        && data.get('guideDetails', {}).get('inventory', '').size() <= 4000
+        && data.get('guideDetails', {}).get('hostName', '') is string
+        && data.get('guideDetails', {}).get('hostName', '').size() <= 4000
+        && data.get('guideDetails', {}).get('grill', '') is string
+        && data.get('guideDetails', {}).get('grill', '').size() <= 4000
+        && data.get('guideDetails', {}).get('apartmentRoute', '') is string
+        && data.get('guideDetails', {}).get('apartmentRoute', '').size() <= 4000
+        && data.get('hiddenSections', []) is list
+        && data.get('hiddenSections', []).size() <= 20
+        && data.get('hiddenSections', []).hasOnly([
+          'info',
+          'arrival',
+          'parking',
+          'schedule',
+          'keys',
+          'wifi',
+          'essentials',
+          'pool',
+          'trash',
+          'washer',
+          'dryer',
+          'ac',
+          'heater',
+          'water',
+          'rules',
+          'pets',
+          'inventory',
+          'departure',
+          'grill',
+          'apartment-route'
+        ]);
+    }
+
+    function validCarGuide(data) {
+      let details = data.get('carGuide', {});
+      return details is map
+        && (data.assetType == 'cars' || details.size() == 0)
+        && details.keys().hasOnly(['returnAddress', 'returnMapsUrl', 'towPhone', 'towWhatsApp', 'supportHours', 'policyUrl', 'policyInstructions', 'bluetoothName', 'bluetoothPin', 'radioInstructions', 'fuel', 'includedKm', 'toolsLocation'])
+        && details.get('returnAddress', '') is string && details.get('returnAddress', '').size() <= 400
+        && details.get('returnMapsUrl', '') is string && details.get('returnMapsUrl', '').size() <= 2000
+        && details.get('towPhone', '') is string && details.get('towPhone', '').size() <= 15
+        && details.get('towWhatsApp', '') is string && details.get('towWhatsApp', '').size() <= 15
+        && details.get('supportHours', '') is string && details.get('supportHours', '').size() <= 160
+        && details.get('policyUrl', '') is string && details.get('policyUrl', '').size() <= 2000
+        && details.get('policyInstructions', '') is string && details.get('policyInstructions', '').size() <= 500
+        && details.get('bluetoothName', '') is string && details.get('bluetoothName', '').size() <= 80
+        && details.get('bluetoothPin', '') is string && details.get('bluetoothPin', '').size() <= 16
+        && details.get('radioInstructions', '') is string && details.get('radioInstructions', '').size() <= 400
+        && details.get('fuel', '') is string && details.get('fuel', '').size() <= 80
+        && details.get('includedKm', '') is string && details.get('includedKm', '').size() <= 100
+        && details.get('toolsLocation', '') is string && details.get('toolsLocation', '').size() <= 300;
+    }
+
+    function validDigitalGuidePublic(data) {
+      return data.keys().hasOnly([
+          'schemaVersion',
+          'assetType',
+          'assetLabel',
+          'title',
+          'welcome',
+          'address',
+          'mapsUrl',
+          'arrival',
+          'requirements',
+          'rules',
+          'departure',
+          'checkIn',
+          'checkOut',
+          'contactPhone',
+          'media',
+          'published',
+          'publishedAt',
+          'guideDetails',
+          'carGuide',
+          'hiddenSections'
+        ])
+        && validGuideDetails(data)
+        && validCarGuide(data)
+        && data.schemaVersion == 1
+        && data.assetType in ['cars', 'lodging']
+        && data.assetLabel is string && data.assetLabel.size() <= 160
+        && data.title is string && data.title.size() <= 120
+        && data.welcome is string && data.welcome.size() <= 2000
+        && data.address is string && data.address.size() <= 400
+        && data.mapsUrl is string && data.mapsUrl.size() <= 2000
+        && data.arrival is string && data.arrival.size() <= 4000
+        && data.requirements is string && data.requirements.size() <= 4000
+        && data.rules is string && data.rules.size() <= 4000
+        && data.departure is string && data.departure.size() <= 3000
+        && data.checkIn is string && data.checkIn.size() <= 100
+        && data.checkOut is string && data.checkOut.size() <= 100
+        && data.contactPhone is string && data.contactPhone.size() <= 15
+        && data.media is list && data.media.size() <= 32
+        && data.published is bool
+        && data.publishedAt is string;
+    }
+
+    match /digitalGuides/{guideId} {
+      allow get: if isActive();
+      allow list: if false;
+
+      allow create, update: if isActive()
+        && isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'schemaVersion',
+          'assetType',
+          'assetLabel',
+          'title',
+          'welcome',
+          'address',
+          'mapsUrl',
+          'arrival',
+          'requirements',
+          'rules',
+          'departure',
+          'checkIn',
+          'checkOut',
+          'contactPhone',
+          'media',
+          'published',
+          'publishedAt',
+          'assetId',
+          'publicToken',
+          'createdAt',
+          'updatedAt',
+          'guideDetails',
+          'carGuide',
+          'hiddenSections',
+          'welcomeTemplate'
+        ])
+        && validGuideDetails(request.resource.data)
+        && validCarGuide(request.resource.data)
+        && request.resource.data.get('welcomeTemplate', '') is string
+        && request.resource.data.get('welcomeTemplate', '').size() <= 2000
+        && request.resource.data.assetType in ['cars', 'lodging']
+        && request.resource.data.assetId is string
+        && request.resource.data.publicToken.matches('^[a-f0-9]{48}$');
+
+      allow delete: if isActive() && isAdmin();
+    }
+
+    match /publicDigitalGuides/{token} {
+      allow get: if token.matches('^[a-f0-9]{48}$')
+        && resource.data.published == true;
+
+      allow list: if false;
+
+      allow create, update: if isActive()
+        && isAdmin()
+        && token.matches('^[a-f0-9]{48}$')
+        && validDigitalGuidePublic(request.resource.data);
+
+      allow delete: if isActive() && isAdmin();
+    }
+
     // Fallback seguro: cualquier colección nueva queda en solo lectura para usuarios activos
     // y requiere admin para escrituras hasta crear una regla explícita en una versión futura.
     match /{collectionId}/{document=**} {
-      allow read: if isActive();
-      allow create, update, delete: if isAdmin();
+      allow read: if isActive() && !(collectionId in ['digitalGuides', 'publicDigitalGuides']);
+      allow create, update, delete: if isAdmin() && !(collectionId in ['digitalGuides', 'publicDigitalGuides']);
     }
   }
 }

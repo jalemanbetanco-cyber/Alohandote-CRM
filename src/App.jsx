@@ -1,8 +1,11 @@
+import {listenAssets,emptyAssets,assetNotice,mayStartIcal} from "./domain/assetRead.mjs";
 import {resellerAssets,resellerCanUse} from "./modules/reseller/assetVisibility.mjs";
 import {useResellerAssetVisibility,ResellerAssetsPanel,ResellerAssetsStatus} from "./modules/reseller/ResellerAssets.jsx";
 import {guideWhatsAppUrl} from "./modules/guides/guideWhatsApp.mjs";
 import "./modules/guides/guideRefinement.css";
 import { GuideCopyLink } from "./modules/guides/GuideCopyLink.jsx";
+import { CarGuidePage } from "./modules/guides/CarGuidePage.jsx";
+import { CAR_GUIDE_COVER_SECTION, carGuideCoverPhoto, carGuideSetCover, CAR_GUIDE_MEDIA_SECTIONS, CAR_GUIDE_POLICY_METADATA, validateCarGuidePolicyUpload, isCarGuidePolicyPdfUrl, normalizeCarGuide, carGuideValidation, carGuideMessageTemplate } from "./modules/guides/carGuide.mjs";
 import { GuideHelp } from "./modules/guides/GuideHelp.jsx";
 import { LeadBotPanel } from "./modules/leadBot/LeadBotPanel.jsx";
 import { receptionAlerts } from "./modules/logistics/receptionAlerts.mjs";
@@ -14,6 +17,7 @@ import {depositApplicationPatch} from './modules/financial/depositApplication.mj
 import {assetMonthlyResult} from './modules/financial/assetMonthlyResult.mjs';
 import {rentalCommissionBase,rentalCommission,commissionDueAmount,commissionWasPaid,rentalNetAfterCommission} from './modules/financial/sellerCommission.mjs';
 import {depositIncomeRows, additionalDepositReceivable} from './modules/rentcar/depositIncome.mjs';
+import { reservationKey, depositCanFollowVehicle, depositVehiclePatch, settlementVehicleLink, reservationTransferPatch } from './modules/rentcar/depositVehicleLink.mjs';
 import { commitVehicleReception, receptionWriteId, receptionSaveError } from "./modules/logistics/vehicleReceptionCommit.mjs";
 import { isOperationReopened, reopenedOperationWithinWindow, matchesOperationalTask, buildOperationReopen } from "./modules/logistics/operationReopen.mjs";
 import { GuestEntryForm, GuideOperationsHelp } from "./modules/guides/GuestEntryForm.jsx";
@@ -25,6 +29,7 @@ import { vehicleWashAmounts, LOGISTICS_INSTRUCTIONS } from "./modules/logistics/
 import { LogisticsContactCard } from "./modules/logistics/LogisticsContactCard";
 import { logisticsContact, logisticsContactPatch, logisticsWhatsApp, keyReturnInstruction, logisticsTime, lodgingOperationTimes, logisticsVehicleName } from "./modules/logistics/contactCore.mjs";
 import { buildCarReceiptHtml } from "./modules/documents/carReceipt.js";
+import { assetAcquisitionMetrics, assetAgeLabel, validAcquisitionDate } from "./modules/financial/assetAcquisition.mjs";
 import { AccommodationEditor } from "./modules/catalog/AccommodationEditor";
 import { AvailabilityCatalogBuilder, AvailabilityCatalogPublic } from "./modules/catalog/AvailabilityCatalog";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -53,6 +58,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   orderBy,
   query,
@@ -100,6 +106,7 @@ import {
   healthStatus,
 } from "./services/healthService.js";
 import { isNonBlockingShortMaintenance } from "./domain/maintenance.js";
+import {reconcile as reconcileAlohaIcal,retry as retryAlohaIcal} from "./domain/icalMirror.mjs";
 import { requestedRentalInterval, vehicleSchedule } from "./modules/leadBot/rentalIntervals.mjs";
 import {
   cleanPrintCss,
@@ -626,6 +633,15 @@ const HR_TASK_STATUS = [
   "Cancelada",
 ];
 
+function AssetReadNotice({store,kind,empty}){
+  const [title,detail,retry]=assetNotice(store,kind,empty);
+  return <div className="empty-state" role="status" aria-live="polite" style={{display:"grid",gap:8,justifyItems:"center",overflowWrap:"anywhere"}}>
+    <strong>{title}</strong>
+    {detail&&<span>{detail}</span>}
+    {retry&&<button className="secondary" type="button" onClick={store.retryLoad}>Reintentar lectura</button>}
+  </div>;
+}
+
 function useFirestoreOrLocalStorage(
   collectionName,
   initialValue,
@@ -637,10 +653,14 @@ function useFirestoreOrLocalStorage(
   const [loading, setLoading] = useState(Boolean(enabled));
   const [loadError, setLoadError] = useState(null);
   const [loadRevision, setLoadRevision] = useState(0);
+  const assetScope=enabled&&isFirebaseReady&&db&&options.assetSession?options.assetSession:"";
+  const [assetRead,setAssetRead]=useState(null);
+  const assetStage=assetScope?(assetRead?.scope===assetScope?assetRead:{phase:"loading"}):null;
   const localKey = `alohandote_${LOCAL_STORAGE_VERSION}_${collectionName}`;
 
   useEffect(() => {
     if (!enabled) {
+      setAssetRead(null);
       setLoading(false);
       setLoadError(null);
       setItems(initialValue);
@@ -663,6 +683,22 @@ function useFirestoreOrLocalStorage(
     // una consulta orderBy o un documento heredado impida mostrar vehículos,
     // alojamientos u otros registros existentes.
     const collectionRef = collection(db, collectionName);
+    if(assetScope){
+      setAssetRead({scope:assetScope,phase:"loading"});
+      return listenAssets(
+        (next,fail)=>onSnapshot(collectionRef,{includeMetadataChanges:true},next,fail),
+        stage=>{
+          const {snapshot,...state}=stage;
+          if(snapshot){
+            const rows=snapshot.docs.map(d=>({id:d.id,...d.data(),__docId:d.id}))
+              .sort((a,b)=>String(b.createdAt||b.creationDate||b.updatedAt||"").localeCompare(String(a.createdAt||a.creationDate||a.updatedAt||"")));
+            setItems(rows);
+            try{localStorage.removeItem(localKey);}catch{}
+          }else if(state.phase==="error")setItems([]);
+          setAssetRead({scope:assetScope,...state});
+        }
+      );
+    }
 
     const unsubscribe = onSnapshot(
       collectionRef,
@@ -724,7 +760,7 @@ function useFirestoreOrLocalStorage(
     );
 
     return unsubscribe;
-  }, [collectionName, enabled, localKey, strictFirebaseSource, loadRevision]);
+  }, [collectionName, enabled, localKey, strictFirebaseSource, loadRevision, assetScope]);
 
   async function createItem(payload) {
     const item = { ...payload, createdAt: new Date().toISOString() };
@@ -847,7 +883,10 @@ function useFirestoreOrLocalStorage(
     localStorage.setItem(localKey, JSON.stringify(next));
     setItems(next);
   }
-  return { items, loading, loadError, retryLoad: () => setLoadRevision(value => value + 1), createItem, editItem, editMany, removeItem, deleteItem: removeItem, replaceLocalItems };
+  return { items:assetStage&&assetStage.phase!=="ready"?emptyAssets:items,
+    loading:assetStage?!["ready","error"].includes(assetStage.phase):loading,
+    loadError:assetStage?(assetStage.phase==="error"?assetStage:null):loadError,assetStage,
+    retryLoad: () => setLoadRevision(value => value + 1), createItem, editItem, editMany, removeItem, deleteItem: removeItem, replaceLocalItems };
 }
 
 function emptyReservation(
@@ -4913,6 +4952,27 @@ function caracasIsoDate(offsetDays = 0) {
   return base.toISOString().slice(0, 10);
 }
 
+function AssetAcquisitionMetrics({ row }) {
+  const metrics = assetAcquisitionMetrics(row.acquisitionDate, caracasIsoDate(), row.totalIncome);
+  return (
+    <>
+      <span>
+        Antigüedad <b>{assetAgeLabel(metrics)}</b>
+      </span>
+      {metrics && (
+        <>
+          <span>
+            Adquisición <b>{metrics.date.split("-").reverse().join("/")}</b>
+          </span>
+          <span title="Ingreso acumulado dividido entre el tiempo desde la adquisición">
+            Ingreso mensual promedio <b>{metrics.monthlyIncome == null ? "—" : money(metrics.monthlyIncome)}</b>
+          </span>
+        </>
+      )}
+    </>
+  );
+}
+
 function operationDateOnly(value = "") {
   const date = String(value || "").slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : "";
@@ -5079,14 +5139,16 @@ function digitalGuideDetails(value = {}) {
   return Object.fromEntries([...DIGITAL_GUIDE_TOPICS.flatMap(topic => topic.fields.map(field => field[0])), "hostName"].map(key => [key, (key === "wifiPassword" ? String(source[key] || "") : String(source[key] || "").trim()).slice(0, 4000)]));
 }
 function digitalGuideUpgrade(value) {
-  if (value.assetType === "cars") return value;
+  if (value.assetType === "cars") return {...value, welcomeTemplate:carGuideMessageTemplate(value.welcomeTemplate, DIGITAL_GUIDE_MESSAGE)};
   return {...value, guideDetails: value.guideDetails ? digitalGuideDetails(value.guideDetails) : digitalGuideDetails({essentials:value.requirements}),
     hiddenSections: Array.isArray(value.hiddenSections) ? value.hiddenSections : []};
 }
 function digitalGuideMessage(guide, link, guest = "") {
   const values = {huesped:String(guest).trim(), anfitrion:guide?.guideDetails?.hostName || "el equipo de Alohandote",alojamiento:guide?.assetLabel || "tu alojamiento",enlace:link};
-  const template = String(guide?.welcomeTemplate || DIGITAL_GUIDE_MESSAGE);
-  const message = template.replace(/\{(huesped|anfitrion|alojamiento|enlace)\}/g,(_,key) => values[key]);
+  const template = guide?.assetType === "cars"
+    ? carGuideMessageTemplate(guide.welcomeTemplate, DIGITAL_GUIDE_MESSAGE)
+    : String(guide?.welcomeTemplate || DIGITAL_GUIDE_MESSAGE);
+  const message = template.replace(/\{(huesped|anfitrion|alojamiento|vehiculo|enlace)\}/g,(_,key) => key === "vehiculo" ? (guide?.title || guide?.assetLabel || "tu vehículo") : values[key]);
   return (message.includes(link) && link ? message : `${message}\n${link}`).replace(/Hola\s*!/g,"Hola!");
 }
 const DIGITAL_GUIDE_MEDIA_SECTIONS = [
@@ -5158,9 +5220,11 @@ function digitalGuideShareUrl(token, location = window.location.href) {
 }
 function digitalGuidePublicContent(draft = {}) {
   const text = (key, max) => String(draft[key] || "").trim().slice(0, max);
+  const carDetails = draft.assetType === "cars" ? normalizeCarGuide(draft.carGuide, { mapsUrl: digitalGuideMapsUrl, phone: digitalGuidePhone }) : {};
   return {
     schemaVersion: 1,
     ...(draft.guideDetails && typeof draft.guideDetails === "object" ? {guideDetails:digitalGuideDetails(draft.guideDetails),hiddenSections:(Array.isArray(draft.hiddenSections) ? draft.hiddenSections : []).filter(id => DIGITAL_GUIDE_TOPICS.some(topic => topic.id === id))} : {}),
+    ...(Object.keys(carDetails).length ? {carGuide: carDetails} : {}),
     assetType: draft.assetType === "cars" ? "cars" : "lodging",
     assetLabel: text("assetLabel", 160), title: text("title", 120),
     welcome: text("welcome", 2000), address: text("address", 400),
@@ -5174,7 +5238,7 @@ function digitalGuidePublicContent(draft = {}) {
       .map((item) => ({
         kind: item.kind, url: digitalGuideUrl(item.url),
         caption: String(item.caption || "").trim().slice(0, 160),
-        section: DIGITAL_GUIDE_MEDIA_SECTIONS.some(([id]) => id === item.section) ? item.section : "arrival",
+        section: (draft.assetType === "cars" ? [...DIGITAL_GUIDE_MEDIA_SECTIONS, ...CAR_GUIDE_MEDIA_SECTIONS] : DIGITAL_GUIDE_MEDIA_SECTIONS).some(([id]) => id === item.section) ? item.section : "arrival",
       })),
   };
 }
@@ -5305,7 +5369,8 @@ function DigitalGuideLegacyPage({ guide }) {
   </div></nav></div>;
 }
 function DigitalGuidePage({ guide }) {
-  if (guide.assetType === "cars" || !guide.guideDetails) return <DigitalGuideLegacyPage guide={guide} />;
+  if (guide.assetType === "cars") return <CarGuidePage content={digitalGuidePublicContent(guide)} css={DIGITAL_GUIDE_CSS} formatTime={digitalGuideTime} Inline={DigitalGuideInline} Video={DigitalGuideVideo}/>;
+  if (!guide.guideDetails) return <DigitalGuideLegacyPage guide={guide} />;
   return <DigitalGuideStayPage guide={guide} />;
 }
 function DigitalGuideStayPage({guide}) {
@@ -5475,6 +5540,13 @@ function DigitalGuidesModule({ vehicles, accommodations, canEdit, initialSelecti
   };
   const save = (publish = false) => run(publish ? "Publicando…" : "Guardando…", async () => {
     if (!canEdit || !selected || !draft || loadFailed || !db) throw new Error("No se puede guardar esta guía.");
+    if (selected.type === "cars") {
+      const invalid = carGuideValidation(draft.carGuide, {mapsUrl: digitalGuideMapsUrl, phone: digitalGuidePhone});
+      if (invalid) {
+        setEditorSection(invalid.section);
+        throw new Error(invalid.message);
+      }
+    }
     if(String(draft.guideDetails?.inventory || "").length>4000) throw new Error("El inventario es demasiado largo. Reduce sus notas o artículos antes de guardar.");
     if (publish) {
       const invalid = digitalGuideValidation(draft);
@@ -5486,7 +5558,10 @@ function DigitalGuidesModule({ vehicles, accommodations, canEdit, initialSelecti
         else setEditorSection("media");
         throw new Error(invalid);
       }
-      if (!window.confirm("El enlace puede reenviarse. Confirma que autorizas compartir su contenido, incluida la red y clave Wi-Fi si las completaste. No incluyas códigos de puertas ni datos personales de huéspedes.")) {setNotice("Publicación cancelada. Tus cambios siguen en el editor; puedes guardar el borrador.");return;}
+      const confirmation = selected.type === "cars"
+        ? "El enlace puede reenviarse. Confirma que la ficha y los datos de la guía se pueden compartir. Envía la póliza completa por el chat privado de la reserva."
+        : "El enlace puede reenviarse. Confirma que autorizas compartir su contenido, incluida la red y clave Wi-Fi si las completaste. No incluyas códigos de puertas ni datos personales de huéspedes.";
+      if (!window.confirm(confirmation)) {setNotice("Publicación cancelada. Tus cambios siguen en el editor; puedes guardar el borrador.");return;}
     }
     const now = new Date().toISOString();
     const content = digitalGuidePublicContent(draft);
@@ -5498,7 +5573,9 @@ function DigitalGuidesModule({ vehicles, accommodations, canEdit, initialSelecti
         throw new Error("La guía cambió en otra ventana. Copia tus cambios y recarga la guía antes de guardar.");
       const token = current?.publicToken || digitalGuideToken();
       const next = { ...content, assetType: selected.type, assetId: String(selected.asset.id),
-        welcomeTemplate: String(draft.welcomeTemplate || DIGITAL_GUIDE_MESSAGE).slice(0,2000),
+        welcomeTemplate: (selected.type === "cars"
+          ? carGuideMessageTemplate(draft.welcomeTemplate, DIGITAL_GUIDE_MESSAGE)
+          : String(draft.welcomeTemplate || DIGITAL_GUIDE_MESSAGE)).slice(0,2000),
         publicToken: token, published: publish ? true : Boolean(current?.published),
         createdAt: current?.createdAt || now, updatedAt: now,
         publishedAt: publish ? now : current?.publishedAt || "",
@@ -5528,21 +5605,57 @@ function DigitalGuidesModule({ vehicles, accommodations, canEdit, initialSelecti
     if ((draft.media || []).length >= 32) throw new Error("Puedes añadir hasta 32 imágenes y videos.");
     change({ media: [...draft.media, { kind, url: digitalGuideUrl(url), caption: "", section: mediaSection }] });
   };
-  const upload = (event) => {
+  const upload = (event, cover = false) => {
     const file = event.target.files?.[0]; event.target.value = "";
     if (!file) return;
     run("Subiendo archivo…", async () => {
       if (!canEdit || !storage || !isFirebaseReady) throw new Error("Conecta Firebase Storage para subir archivos.");
       const image = ["image/jpeg", "image/png", "image/webp"].includes(file.type);
       const video = ["video/mp4", "video/webm"].includes(file.type);
+      if (cover && (selected?.type !== "cars" || !image)) throw new Error("Selecciona una foto JPG, PNG o WebP del vehículo.");
       if (!image && !video) throw new Error("Usa JPG, PNG, WebP, MP4 o WebM.");
       if (file.size > (image ? 5 : 30) * 1024 * 1024) throw new Error(image ? "La imagen no debe superar 5 MB." : "El video no debe superar 30 MB. Puedes usar un enlace de YouTube.");
-      if (draft.media.length >= 32) throw new Error("Ya tienes 32 archivos en esta guía.");
+      const replacesCover = cover && draft.media.some(item => item.section === CAR_GUIDE_COVER_SECTION);
+      if (!replacesCover && draft.media.length >= 32) throw new Error("Ya tienes 32 archivos en esta guía.");
       const fileRef = ref(storage, `digital-guides/${selected.key}/${crypto.randomUUID()}`);
       await uploadBytes(fileRef, file, { contentType: file.type });
       const url = await getDownloadURL(fileRef);
-      addMedia(url, image ? "image" : "video");
-      setNotice("Archivo subido. Guarda el borrador o publica para conservarlo en la guía.");
+      if (cover) {
+        setDraft(value => ({...value, media:carGuideSetCover(value.media, url)}));
+        setDirty(true);
+        setNotice("Foto de portada cargada. Publica la guía para que el cliente la vea.");
+      } else {
+        addMedia(url, image ? "image" : "video");
+        setNotice("Archivo subido. Guarda el borrador o publica para conservarlo en la guía.");
+      }
+    });
+  };
+  const uploadGuidePolicy = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !window.confirm("Este PDF se podrá descargar con el enlace de la guía. Confirma que tienes autorización para compartirlo y que no contiene datos personales que deban mantenerse privados.")) return;
+    run("Subiendo póliza…", async () => {
+      if (!canEdit || !storage || !isFirebaseReady || selected?.type !== "cars") throw new Error("Conecta Firebase Storage para subir la póliza de este vehículo.");
+      await validateCarGuidePolicyUpload(file);
+      const fileRef = ref(storage, `digital-guides/${selected.key}/${crypto.randomUUID()}.pdf`);
+      let url;
+      try {
+        await uploadBytes(fileRef, file, CAR_GUIDE_POLICY_METADATA);
+        try {
+          url = await getDownloadURL(fileRef);
+        } catch (cause) {
+          await deleteObject(fileRef).catch(() => {});
+          throw cause;
+        }
+      } catch (cause) {
+        if (cause?.code === "storage/unauthorized") {
+          throw new Error("Firebase Storage no autorizó este PDF. Revisa que el almacenamiento de Guías permita adjuntar PDF a administradores.");
+        }
+        throw cause;
+      }
+      setDraft(value => ({...value, carGuide:{...value.carGuide, policyUrl:url}}));
+      setDirty(true);
+      setNotice("Póliza adjuntada. Publica la guía para que el cliente pueda descargarla.");
     });
   };
   const shareUrl = saved?.published && saved?.publicToken ? digitalGuideShareUrl(saved.publicToken) : "";
@@ -5552,10 +5665,21 @@ function DigitalGuidesModule({ vehicles, accommodations, canEdit, initialSelecti
     : <input aria-label={label} value={draft?.[key] || ""} maxLength={key === "mapsUrl" ? 2000 : 400} onChange={(event) => change({ [key]: event.target.value })} />}
     {hint && <small>{hint}</small>}</label>;
   const lodging = selected?.type === "lodging";
+  const coverPhoto = !lodging && draft && carGuideCoverPhoto(draft.media);
+  const guideMediaSections = lodging ? DIGITAL_GUIDE_MEDIA_SECTIONS : [
+    ...CAR_GUIDE_MEDIA_SECTIONS.filter(([id]) => id !== CAR_GUIDE_COVER_SECTION),
+    ...DIGITAL_GUIDE_MEDIA_SECTIONS.filter(([id]) => draft?.media?.some(item => item.section === id) && !CAR_GUIDE_MEDIA_SECTIONS.some(([carId]) => carId === id)),
+  ];
+  const carField = (key, label, maxLength, hint = "", rows = 0) => {
+    const value = draft?.carGuide?.[key] || "";
+    const onChange = event => change({carGuide: {...draft.carGuide, [key]: event.target.value}});
+    const props = {value, onChange, maxLength};
+    return <label>{label}{rows ? <textarea {...props} rows={rows}/> : <input {...props}/>} {hint && <small>{hint}</small>}</label>;
+  };
   const filteredAssets = assets.filter((item) => (assetType === "all" || item.type === assetType)
     && String(item.asset.name || "").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const sections = lodging ? [{id:"welcome",label:"Bienvenida"},{id:"arrival",label:"Llegada"},{id:"stay",label:"Durante la estadía"},{id:"equipment",label:"Electrodomésticos"},{id:"rules",label:"Normas"},{id:"inventory",label:"Inventario"},{id:"departure",label:"Salida"},{id:"media",label:"Fotos y videos"}] : [{id:"welcome", label:"Bienvenida"}, {id:"arrival", label:"Ubicación y llegada"},
-    {id:"stay", label:lodging ? "Estadía y salida" : "Alquiler y devolución"}, {id:"media", label:"Fotos y videos"}];
+    {id:"assistance",label:"Seguro y asistencia"}, {id:"radio",label:"Bluetooth y radio"}, {id:"stay",label:"Alquiler y devolución"}, {id:"media",label:"Fotos y videos"}];
   return <section className="calendar-panel dg-root dg-admin" style={{ width: "100%" }}><style>{DIGITAL_GUIDE_CSS}</style>
     <header className="dg-admin-head"><div><span className="dg-eyebrow">Experiencia del cliente</span><h1>Guías digitales</h1><p>Prepara las indicaciones de cada activo y compártelas en un solo enlace.</p></div><span className="dg-status">{assets.length} activos</span></header>
     <button className="dg-mobile-picker" aria-expanded={pickerOpen} aria-controls="dg-asset-picker" onClick={() => setPickerOpen(!pickerOpen)}><span><small>Activo seleccionado</small><strong>{selected?.asset.name || "Seleccionar activo"}</strong></span><span>{pickerOpen ? "Cerrar" : "Cambiar"}</span></button>
@@ -5580,12 +5704,48 @@ function DigitalGuidesModule({ vehicles, accommodations, canEdit, initialSelecti
           }}>Usar contenido de Villamar</button></div>}<details className="dg-privacy"><summary>Guía accesible con el enlace · Qué puedes publicar</summary><p>El enlace puede reenviarse. La clave Wi-Fi que completes será visible al cliente. No incluyas claves de puertas ni datos personales de huéspedes.</p></details>
           <nav className="dg-editor-tabs" aria-label="Secciones de edición">{sections.map((item,index) => <button key={item.id} aria-current={editorSection === item.id ? "step" : undefined} aria-controls={`dg-panel-${item.id}`} onClick={() => setEditorSection(item.id)}><span>{index + 1}</span>{item.label}</button>)}</nav>
           <fieldset disabled={Boolean(busy)} style={{ border: 0, padding: 0, margin: 0 }}>
-            <section id="dg-panel-welcome" className="dg-form-section" hidden={editorSection !== "welcome"}><div className="dg-section-heading"><h3>Una bienvenida cercana</h3><p>Presenta el lugar o vehículo que recibirá tu cliente.</p></div>{field("title", "Título de bienvenida")}{field("welcome", "Mensaje de bienvenida", 3)}{lodging && <><label>Nombre del anfitrión<input value={draft.guideDetails?.hostName || ""} maxLength={160} onChange={event=>change({guideDetails:{...draft.guideDetails,hostName:event.target.value}})}/></label>{field("welcomeTemplate","Mensaje para WhatsApp",5,"Variables: {huesped}, {anfitrion}, {alojamiento}, {enlace}. El envío es manual.")}</>}
-            </section>{!lodging ? <><section id="dg-panel-arrival" className="dg-form-section" hidden={editorSection !== "arrival"}><div className="dg-section-heading"><h3>Que llegar sea sencillo</h3><p>Ubicación, horarios y pasos de acceso o entrega.</p></div><div className="dg-two">{field("address", "Dirección o punto de entrega")}{field("mapsUrl", "Enlace de Google Maps", 0, "Abre Google Maps, pulsa Compartir y copia el enlace.")}</div>
-            <div className="dg-two">{field("checkIn", lodging ? "Horario de ingreso" : "Horario o indicación de entrega")}{field("checkOut", lodging ? "Horario de salida" : "Horario o indicación de devolución")}</div>
+            <section id="dg-panel-welcome" className="dg-form-section" hidden={editorSection !== "welcome"}><div className="dg-section-heading"><h3>Una bienvenida cercana</h3><p>Presenta el lugar o vehículo que recibirá tu cliente.</p></div>{lodging ? field("title", "Título de bienvenida") : <label>Nombre visible del vehículo<input maxLength={120} value={draft.title || ""} onChange={event=>change({title:event.target.value})}/><small>Solo cambia el nombre que verá el cliente en esta guía.</small></label>}{field("welcome", "Mensaje de bienvenida", 3)}{lodging && <><label>Nombre del anfitrión<input value={draft.guideDetails?.hostName || ""} maxLength={160} onChange={event=>change({guideDetails:{...draft.guideDetails,hostName:event.target.value}})}/></label>{field("welcomeTemplate","Mensaje para WhatsApp",5,"Variables: {huesped}, {anfitrion}, {alojamiento}, {enlace}. El envío es manual.")}</>}
+              {!lodging && <div className="dg-form-section">
+                <h4>Foto del vehículo</h4>
+                {coverPhoto && <img src={coverPhoto.url} alt="Foto de portada de la guía" style={{width:"100%", maxWidth:320, maxHeight:180, objectFit:"cover", borderRadius:10}}/>}
+                <label>{coverPhoto ? "Reemplazar foto" : "Cargar foto de portada"}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={event=>upload(event, true)}/></label>
+                <small>JPG, PNG o WebP de hasta 5 MB. Se muestra junto al nombre visible del vehículo.</small>
+                {coverPhoto && <button type="button" onClick={()=>change({media:draft.media.filter(item=>item.section !== CAR_GUIDE_COVER_SECTION)})}>Quitar foto</button>}
+              </div>}
+              {!lodging && <label>Mensaje para WhatsApp<textarea rows={6} maxLength={2000} value={draft.welcomeTemplate || ""} onChange={event=>change({welcomeTemplate:event.target.value})}/><small>Puedes usar el nombre del conductor y el enlace con las variables {"{huesped}"} y {"{enlace}"}.</small></label>}
+            </section>{!lodging ? <><section id="dg-panel-arrival" className="dg-form-section" hidden={editorSection !== "arrival"}><div className="dg-section-heading"><h3>Que llegar sea sencillo</h3><p>Dirección, mapa e indicaciones para recibir y devolver el vehículo.</p></div><div className="dg-two">{field("address", "Dirección o punto de entrega")}{field("mapsUrl", "Enlace de Google Maps", 0, "Abre Google Maps, pulsa Compartir y copia el enlace.")}</div>
             {field("arrival", lodging ? "Indicaciones para llegar e ingresar" : "Indicaciones para recibir el vehículo", 5)}
+              <h4>Punto de devolución</h4>
+              {carField("returnAddress","Dirección de devolución",400)}
+              {carField("returnMapsUrl","Google Maps de devolución",2000)}
+            </section><section id="dg-panel-assistance" className="dg-form-section" hidden={editorSection !== "assistance"}>
+              <div className="dg-section-heading"><h3>Seguro y asistencia</h3><p>Estos datos se comparten con quien tenga el enlace de la guía.</p></div>
+              <div className="dg-two">{carField("towPhone","Teléfono de la grúa",24,"Número local venezolano o con código de país.")}<p>WhatsApp de la grúa · +58 414-1049350</p></div>
+              {carField("supportHours","Horario de atención de Alohandote",160)}
+              <div className="dg-section-heading">
+                <h4>Póliza de seguro</h4>
+                <p>Adjunta un PDF de hasta 5 MB apto para compartir con quien tenga el enlace de la guía.</p>
+              </div>
+              <label>{isCarGuidePolicyPdfUrl(draft.carGuide?.policyUrl) ? "Reemplazar PDF" : "Adjuntar póliza en PDF"}
+                <input type="file" accept=".pdf,application/pdf" onChange={uploadGuidePolicy}/>
+              </label>
+              {draft.carGuide?.policyUrl && <div className="dg-actions">
+                <a href={draft.carGuide.policyUrl} target="_blank" rel="noopener noreferrer">{isCarGuidePolicyPdfUrl(draft.carGuide.policyUrl) ? "Descargar PDF adjunto" : "Abrir ficha vinculada"}</a>
+                <button type="button" onClick={()=>change({carGuide:{...draft.carGuide,policyUrl:""}})}>Quitar de la guía</button>
+              </div>}
+              <details><summary>Usar un enlace externo</summary>
+                {carField("policyUrl","Enlace público al PDF o a la ficha",2000,"Para ofrecer descarga, pega un enlace HTTPS directo a un archivo .pdf.")}
+              </details>
+              {carField("policyInstructions","Indicaciones para recibir la póliza",500,"",3)}
+            </section><section id="dg-panel-radio" className="dg-form-section" hidden={editorSection !== "radio"}>
+              <div className="dg-section-heading"><h3>Bluetooth y radio</h3><p>Configura los datos del radio de este vehículo.</p></div>
+              <div className="dg-two">{carField("bluetoothName","Nombre del dispositivo",80)}{carField("bluetoothPin","Clave Bluetooth",16,"Escribe la clave de esta unidad si aplica.")}</div>
+              {carField("radioInstructions","Indicaciones adicionales",400,"",3)}
+              <button type="button" onClick={()=>{setMediaSection("car-radio");setEditorSection("media");}}>Añadir foto o video del radio</button>
             </section><section id="dg-panel-stay" className="dg-form-section" hidden={editorSection !== "stay"}><div className="dg-section-heading"><h3>{lodging ? "Durante y después de la estadía" : "Durante y después del alquiler"}</h3><p>Requisitos, recomendaciones y contacto para recibir ayuda.</p></div>{field("requirements", lodging ? "Antes de tu llegada" : "Requisitos, documentos y garantía", 4)}
             {field("rules", lodging ? "Normas y recomendaciones" : "Uso del vehículo, combustible y kilometraje", 4)}
+            <div className="dg-two">{carField("fuel","Tipo de combustible",80)}{carField("includedKm","Kilometraje incluido",100)}</div>
+            {carField("toolsLocation","Ubicación del repuesto y herramientas",300)}
             {field("departure", lodging ? "Indicaciones de salida" : "Indicaciones de devolución", 4)}
             {field("contactPhone", "WhatsApp de operaciones", 0, "Código del país + número, sin cero inicial.")}
             </section></> : <>{["arrival","stay","equipment","rules","inventory","departure"].map(group => <section key={group} id={`dg-panel-${group}`} hidden={editorSection !== group} className="dg-form-section">
@@ -5595,18 +5755,18 @@ function DigitalGuidesModule({ vehicles, accommodations, canEdit, initialSelecti
       {topic.id === "rules" && field("rules","Normas generales",5)}{topic.id === "departure" && field("departure","Indicaciones de salida",5)}
       {topic.id === "inventory" ? <DigitalGuideInventoryEditor value={draft.guideDetails?.inventory || ""} onChange={value=>change({guideDetails:{...draft.guideDetails,inventory:value}})}/> : topic.fields.map(([key,label,rows]) => <label key={key}>{label}{rows ? <textarea rows={rows} value={draft.guideDetails?.[key] || ""} maxLength={4000} onChange={event=>change({guideDetails:{...draft.guideDetails,[key]:event.target.value}})}/> : <input value={draft.guideDetails?.[key] || ""} maxLength={400} onChange={event=>change({guideDetails:{...draft.guideDetails,[key]:event.target.value}})}/>}</label>)}
       <button onClick={()=>{setMediaSection(topic.id);setEditorSection("media");}}>Añadir foto o video a {topic.title.toLowerCase()}</button>
-      </div>)}{group === "departure" && field("contactPhone","WhatsApp de operaciones",0,"Código del país + número.")}</section>)}</>}<section id="dg-panel-media" className="dg-form-section" hidden={editorSection !== "media"}><div className="dg-section-heading"><h3>Imágenes y videos</h3><span className="dg-status">{draft.media.length}/32 archivos</span></div><p><small>La primera imagen de Llegada y ubicación será la portada. Clasifica cada archivo para que aparezca en su sección.</small></p>
+      </div>)}{group === "departure" && field("contactPhone","WhatsApp de operaciones",0,"Código del país + número.")}</section>)}</>}<section id="dg-panel-media" className="dg-form-section" hidden={editorSection !== "media"}><div className="dg-section-heading"><h3>Imágenes y videos</h3><span className="dg-status">{draft.media.length}/32 archivos</span></div><p><small>{lodging ? "La primera imagen de Llegada y ubicación será la portada. Clasifica cada archivo para que aparezca en su sección." : "Añade aquí las fotos y los videos de las indicaciones. La foto del vehículo se configura en Bienvenida."}</small></p>
             {!draft.media.length && <div className="dg-media-empty"><span aria-hidden="true">▧</span><strong>Dale contexto a tus indicaciones</strong><p>Añade una portada y referencias visuales para ayudar al cliente a ubicarse.</p></div>}
-            <div className="dg-media-grid">{draft.media.map((item, index) => <div className="dg-media-row" key={index}>
-              <div className="dg-media-meta"><span>{item.kind === "image" ? "Imagen" : "Video"} {index + 1}{item.kind === "image" && (item.section || "arrival") === "arrival" && !draft.media.slice(0, index).some((row) => row.kind === "image" && (row.section || "arrival") === "arrival") ? " · Portada" : ""}</span><div className="dg-actions">
-                {item.kind === "image" && (item.section || "arrival") === "arrival" && index > 0 && <button onClick={() => change({ media: [item, ...draft.media.filter((_, i) => i !== index)] })}>Portada</button>}
+            <div className="dg-media-grid">{draft.media.map((item, index) => !lodging && item.section === CAR_GUIDE_COVER_SECTION ? null : <div className="dg-media-row" key={index}>
+              <div className="dg-media-meta"><span>{item.kind === "image" ? "Imagen" : "Video"} {index + 1}{lodging && item.kind === "image" && (item.section || "arrival") === "arrival" && !draft.media.slice(0, index).some((row) => row.kind === "image" && (row.section || "arrival") === "arrival") ? " · Portada" : ""}</span><div className="dg-actions">
+                {lodging && item.kind === "image" && (item.section || "arrival") === "arrival" && index > 0 && <button onClick={() => change({ media: [item, ...draft.media.filter((_, i) => i !== index)] })}>Portada</button>}
                 <button onClick={() => change({ media: draft.media.filter((_, i) => i !== index) })}>Quitar</button></div></div>
               {item.kind === "image" && <img src={item.url} alt={item.caption || "Imagen de la guía"} loading="lazy" />}
-              <label>Sección del archivo<select value={item.section || "arrival"} onChange={(event) => change({media: draft.media.map((row,i) => i === index ? {...row,section:event.target.value} : row)})}>{DIGITAL_GUIDE_MEDIA_SECTIONS.map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+              <label>Sección del archivo<select value={item.section || "arrival"} onChange={(event) => change({media: draft.media.map((row,i) => i === index ? {...row,section:event.target.value} : row)})}>{guideMediaSections.map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select></label>
               <label>Descripción<input value={item.caption || ""} maxLength={160} onChange={(event) => change({ media: draft.media.map((row, i) => i === index ? { ...row, caption: event.target.value } : row) })} /></label>
               <a href={digitalGuideUrl(item.url)} target="_blank" rel="noopener noreferrer">Ver archivo ↗</a>
             </div>)}</div>
-            <label>Ubicar los nuevos archivos en<select value={mediaSection} onChange={(event) => setMediaSection(event.target.value)}>{DIGITAL_GUIDE_MEDIA_SECTIONS.map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+            <label>Ubicar los nuevos archivos en<select value={mediaSection} onChange={(event) => setMediaSection(event.target.value)}>{guideMediaSections.map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select></label>
             <input ref={uploadInput} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" onChange={upload} hidden />
             <button onClick={() => uploadInput.current?.click()} disabled={draft.media.length >= 32}>＋ Subir imagen o video</button>
             <p><small>Imágenes hasta 5 MB · Videos hasta 30 MB · Máximo 32 archivos</small></p>
@@ -5618,7 +5778,7 @@ function DigitalGuidesModule({ vehicles, accommodations, canEdit, initialSelecti
 
         </> : <p>Consulta y comparte la guía publicada. Un administrador puede editar las indicaciones.</p>}
         {shareUrl ? <div className="dg-share"><div className="dg-share-heading"><div><span className="dg-eyebrow">Versión publicada</span><h3>Lista para compartir</h3></div>{canEdit && <details className="dg-publish-options"><summary>Opciones</summary><button disabled={Boolean(busy)} onClick={unpublish}>Retirar publicación</button></details>}</div><label>Enlace del cliente<input ref={shareLinkInputRef} aria-label="Enlace del cliente" readOnly value={shareUrl} onFocus={(event) => event.target.select()} /></label>
-          <label>Nombre del huésped para el mensaje<input aria-label="Nombre del huésped para el mensaje" value={guestName} maxLength={100} onChange={event=>setGuestName(event.target.value)}/><small>Solo se usa en el mensaje; no se publica en la guía.</small></label><label>Vista previa del mensaje<textarea rows={4} readOnly value={shareText}/></label><div className="dg-actions"><GuideCopyLink value={shareUrl} inputRef={shareLinkInputRef}/>
+          <label>{lodging ? "Nombre del huésped para el mensaje" : "Nombre del conductor para el mensaje"}<input aria-label={lodging ? "Nombre del huésped para el mensaje" : "Nombre del conductor para el mensaje"} value={guestName} maxLength={100} onChange={event=>setGuestName(event.target.value)}/><small>Solo se usa en el mensaje; no se publica en la guía.</small></label><label>Vista previa del mensaje<textarea rows={4} readOnly value={shareText}/></label><div className="dg-actions"><GuideCopyLink value={shareUrl} inputRef={shareLinkInputRef}/>
             <a className="dg-button dg-primary" href={guideWhatsAppUrl(shareText)} target="_blank" rel="noopener noreferrer">Compartir por WhatsApp</a>
             <a className="dg-button" href={shareUrl} target="_blank" rel="noopener noreferrer">Abrir guía ↗</a></div>
           {(dirty || saved.updatedAt !== saved.publishedAt) && <small>El enlace comparte la última versión publicada, no los cambios del borrador.</small>}
@@ -6045,18 +6205,15 @@ function AlohandoteCRM() {
       setAuthLoading(false);
       return;
     }
-    const safetyTimer = setTimeout(() => {
-      console.warn(
-        "Auth validation timeout: keeping protected app blocked until profile resolves",
-      );
-    }, 12000);
+    let sessionGeneration=0,profileTimer;
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      const ticket=++sessionGeneration;
+      clearTimeout(profileTimer);
       setAuthLoading(true);
       setUser(currentUser);
       if (!currentUser) {
         setProfile(null);
-        setAuthLoading(false);
-        clearTimeout(safetyTimer);
+        setAuthLoading(false); // Sin usuario, sin temporizador de perfil.
         return;
       }
       const defaultProfile = {
@@ -6071,7 +6228,8 @@ function AlohandoteCRM() {
           : "",
         active: true,
       };
-      const safetyTimer = setTimeout(() => {
+      profileTimer = setTimeout(() => {
+        if(ticket!==sessionGeneration)return;
         console.warn("Auth validation timeout: showing login/app fallback");
         setAuthLoading(false);
       }, 8000);
@@ -6117,6 +6275,7 @@ function AlohandoteCRM() {
         } catch (hrErr) {
           console.warn("No se pudo resolver perfil RRHH por correo:", hrErr);
         }
+        if(ticket!==sessionGeneration)return;
         const resolvedRole =
           hrAccessProfile.role || firestoreProfile.role || defaultProfile.role;
         setProfile({
@@ -6130,18 +6289,22 @@ function AlohandoteCRM() {
             hrAccessProfile.active !== false,
         });
       } catch (err) {
+        if(ticket!==sessionGeneration)return;
         console.error(
           "No se pudo leer el perfil del usuario. Se usará perfil por correo:",
           err,
         );
         setProfile(defaultProfile);
       } finally {
-        clearTimeout(safetyTimer);
-        setAuthLoading(false);
+        if(ticket===sessionGeneration){
+          clearTimeout(profileTimer);
+          setAuthLoading(false);
+        }
       }
     });
     return () => {
-      clearTimeout(safetyTimer);
+      sessionGeneration++;
+      clearTimeout(profileTimer);
       unsubscribe();
     };
   }, []);
@@ -6756,6 +6919,7 @@ function AlohandoteCRM() {
     "vehicles",
     [],
     canUseCloudData,
+    {assetSession: !publicReceptionMode&&!publicOperationsMode&&!enableDemoMode?user?.uid:""},
   );
   const reservationsStore = useFirestoreOrLocalStorage(
     "reservations",
@@ -6766,6 +6930,7 @@ function AlohandoteCRM() {
     "accommodations",
     [],
     canUseCloudData,
+    {assetSession: !publicReceptionMode&&!publicOperationsMode&&!enableDemoMode?user?.uid:""},
   );
   const lodgingStore = useFirestoreOrLocalStorage(
     "lodgingReservations",
@@ -6773,124 +6938,69 @@ function AlohandoteCRM() {
     canUseCloudData,
   );
 
-  // V183: export público iCal seguro. Airbnb/Booking leen una URL pública,
-  // por eso mantenemos una colección mínima sin datos personales para disponibilidad.
-  async function upsertPublicIcalBlock(record = {}, throwOnError = false) {
-    if (!isFirebaseReady || !db || !record?.id || !record.accommodationId)
-      return;
-    const status = normalizeStatus(record.status);
-    const payload = {
-      accommodationId: String(record.accommodationId || ""),
-      startDate: String(record.startDate || "").slice(0, 10),
-      endDate: String(record.endDate || record.startDate || "").slice(0, 10),
-      status: status || "reserved",
-      source: "alohandote-public-ical",
-      updatedAt: new Date().toISOString(),
-    };
-    try {
-      await setDoc(doc(db, "publicIcalBlocks", record.id), payload, {
-        merge: true,
-      });
-    } catch (err) {
-      console.warn(
-        "No se pudo actualizar publicIcalBlocks:",
-        err?.message || err,
-      );
-      if (throwOnError) throw err;
-    }
+  const [icalChecks,setIcalChecks]=useState({});
+  const icalQueue=useRef(new Map());
+  const currentCheck=icalChecks[selectedAccommodationId];
+  function checkForLodging(record){
+    const key=record?.accommodationId;
+    return key?icalChecks[key]:undefined;
   }
-
-  async function removePublicIcalBlock(id = "") {
-    if (!isFirebaseReady || !db || !id) return;
-    try {
-      await deleteDoc(doc(db, "publicIcalBlocks", id));
-    } catch (err) {
-      console.warn(
-        "No se pudo eliminar publicIcalBlocks:",
-        err?.message || err,
-      );
+  async function syncPublicIcalBlocksForAccommodation(apt=selectedAccommodation,extras=[],excluded=[],strict=false){
+    const id=String(apt?.id||"");
+    if(!id||!db||!isFirebaseReady){
+      if(strict)throw Error("No hay conexión configurada para iCal");
+      return 0;
     }
-  }
-
-  // V223.5.2.11: reconstrucción limpia de export iCal.
-  // Airbnb/Estei leen publicIcalBlocks; por eso esta función funciona como espejo:
-  // 1) elimina exportaciones públicas antiguas del alojamiento;
-  // 2) vuelve a publicar SOLO reservas internas vigentes de Alohandote;
-  // 3) nunca exporta bloqueos importados desde Airbnb/Estei para evitar rebotes.
-  async function syncPublicIcalBlocksForAccommodation(
-    apt = selectedAccommodation,
-    extraRows = [],
-    excludedRowIds = [],
-    strict = false,
-  ) {
-    if (!isFirebaseReady || !db || !apt?.id) return 0;
-    const accommodationId = String(apt.id || "");
-    const excludedIds = new Set(
-      (Array.isArray(excludedRowIds) ? excludedRowIds : [excludedRowIds])
-        .map((value) => String(value || "").trim())
-        .filter(Boolean),
-    );
-
-    try {
-      const snapshot = await getDocs(
-        query(
-          collection(db, "publicIcalBlocks"),
-          where("accommodationId", "==", accommodationId),
-        ),
-      );
-      for (const publicDoc of snapshot.docs) {
-        await deleteDoc(doc(db, "publicIcalBlocks", publicDoc.id));
+    const report=(state,message)=>setIcalChecks(prev=>({...prev,[id]:{state,message}}));
+    const io={
+      read:async(name,key)=>{
+        const snap=await getDocsFromServer(query(collection(db,name),where("accommodationId","==",key)));
+        return new Map(snap.docs.map(d=>[d.id,d.data()]));
+      },
+      commit:work=>runTransaction(db,tx=>work({
+        read:async(name,key)=>(await tx.get(doc(db,name,key))).data(),
+        write:(key,value)=>{
+          const ref=doc(db,"publicIcalBlocks",key);
+          if(value)tx.set(ref,{...value,updatedAt:new Date().toISOString()});
+          else tx.delete(ref);
+        }
+      })),
+      calendar:async key=>{
+        const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),10000);
+        try{
+          const response=await fetch(lodgingIcalUrl(key),{cache:"no-store",signal:ctrl.signal});
+          if(!response.ok)throw Error("iCal HTTP "+response.status);
+          return await response.text();
+        }finally{clearTimeout(timer);}
       }
-    } catch (err) {
-      console.warn(
-        "No se pudo limpiar publicIcalBlocks antes de reconstruir:",
-        err?.message || err,
-      );
-      if (strict) throw err;
+    };
+    const previous=icalQueue.current.get(id)||Promise.resolve();
+    const work=previous.catch(()=>{}).then(async()=>{
+      try{
+        const count=await retryAlohaIcal(async attempt=>{
+          report("busy",attempt?"Reintentando iCal ("+attempt+"/3)…":"Verificando calendario público…");
+          return reconcileAlohaIcal(id,io,{released:isReservationReleasedFromCalendar,imported:isIcalImportedBlock,status:normalizeStatus,short:isNonBlockingShortMaintenance});
+        });
+        report("ok","iCal verificado · "+count+" eventos · "+new Date().toLocaleTimeString("es-VE")+". Airbnb y Estei actualizan por separado.");
+        return count;
+      }catch(e){
+        const reason=e.name==="AbortError"?"Tiempo de espera agotado":e.code||e.message||"Error de red";
+        report("error","iCal pendiente · "+(apt.name||id)+" · "+reason);
+        // Los avisos de sincronización se aíslan por alojamiento.
+        logAudit("ical_export_failed","Alojamientos",id,{}, {reason:String(reason).slice(0,140)}).catch(()=>{});
+        if(strict)throw e;
+        return null;
+      }
+    });
+    icalQueue.current.set(id,work);
+    try{return await work;}finally{if(icalQueue.current.get(id)===work)icalQueue.current.delete(id);}
+  }
+  async function refreshLodgingExport(...ids){
+    let ok=Boolean(isFirebaseReady&&db&&ids[0]);
+    for(const key of new Set(ids.filter(Boolean).map(String))){
+      if((await syncPublicIcalBlocksForAccommodation(accommodations.find(a=>String(a.id)===key)||{id:key}))===null)ok=false;
     }
-
-    const rowMap = new Map();
-    for (const row of [
-      ...(lodgingStore.items || []),
-      ...(Array.isArray(extraRows) ? extraRows : []),
-    ]) {
-      if (String(row?.accommodationId || "") !== accommodationId) continue;
-      const rowId = row.id || row.__docId || "";
-      if (!rowId) continue;
-      if (excludedIds.has(String(rowId))) continue;
-      rowMap.set(String(rowId), { ...row, id: rowId });
-    }
-    const rows = Array.from(rowMap.values());
-    let exported = 0;
-    for (const row of rows) {
-      const id = row.id || row.__docId || "";
-      if (!id) continue;
-      if (excludedIds.has(String(id))) continue;
-      const status = normalizeStatus(row.status);
-      const cancelled = [
-        "cancelled",
-        "canceled",
-        "cancelada",
-        "anulada",
-      ].includes(String(status || "").toLowerCase());
-      const imported = isIcalImportedBlock(row);
-      const shortMaintenance =
-        status === "maintenance" && isNonBlockingShortMaintenance(row);
-      if (
-        cancelled ||
-        imported ||
-        shortMaintenance ||
-        !row.startDate ||
-        !row.endDate
-      )
-        continue;
-      await upsertPublicIcalBlock(
-        { ...row, id, accommodationId },
-        strict,
-      );
-      exported += 1;
-    }
-    return exported;
+    return ok;
   }
 
   const leadsStore = useFirestoreOrLocalStorage(
@@ -8548,6 +8658,7 @@ function AlohandoteCRM() {
             vehicleName: vehicle.name,
             plate: vehicle.plate || "",
             investmentCost: investment,
+            acquisitionDate: vehicle.acquisitionDate || "",
             totalIncome: total,
             depositExtraIncome, excessKmIncome, fuelChargeIncome,
             kmRecorridos: km,
@@ -8661,6 +8772,7 @@ function AlohandoteCRM() {
             residence: apt.residence || "",
             nights,
             totalIncome: income,
+            acquisitionDate: apt.acquisitionDate || "",
             commissionCost,
             cleaningCost: cleaning,
             maintenanceCost: maintenance,
@@ -9319,6 +9431,17 @@ function AlohandoteCRM() {
   }
 
   function exportProfitabilityExcel() {
+    const asOf = caracasIsoDate();
+    const acquisitionColumns = (row) => {
+      const metrics = assetAcquisitionMetrics(row.acquisitionDate, asOf, row.totalIncome);
+      return {
+        Fecha_Adquisicion: metrics?.date ?? "",
+        Antiguedad_Meses_Completos: metrics?.completedMonths ?? "",
+        Ingreso_Mensual_Promedio_USD: metrics?.monthlyIncome == null
+          ? ""
+          : Number(metrics.monthlyIncome.toFixed(2)),
+      };
+    };
     const reservationRows = profitabilityRows.map((row) => ({
       Vehiculo: row.vehicleName,
       Placa: row.plate,
@@ -9343,6 +9466,7 @@ function AlohandoteCRM() {
       Vehiculo: row.vehicleName,
       Placa: row.plate,
       Inversion_USD: row.investmentCost,
+      ...acquisitionColumns(row),
       Ingresos_USD: Number(row.totalIncome.toFixed(2)),
       Ingreso_Exceso_Km_USD: Number((row.excessKmIncome||0).toFixed(2)),
       Cargo_Combustible_USD: Number((row.fuelChargeIncome||0).toFixed(2)),
@@ -9364,6 +9488,7 @@ function AlohandoteCRM() {
       Alojamiento: row.accommodationName,
       Residencia: row.residence,
       Noches: row.nights,
+      ...acquisitionColumns(row),
       Ingresos_USD: row.totalIncome,
       Limpieza_USD: row.cleaningCost,
       Mantenimiento_USD: row.maintenanceCost,
@@ -12595,8 +12720,10 @@ function AlohandoteCRM() {
         (entry) => entry.id === row.sourceId,
       );
       if (lodging) {
-        if (normalizeStatus(lodging.status) === "maintenance")
+        if (normalizeStatus(lodging.status) === "maintenance") {
           await lodgingStore.removeItem(lodging.id);
+          await refreshLodgingExport(lodging.accommodationId);
+        }
         else
           await lodgingStore.editItem(lodging.id, {
             ...lodging,
@@ -13581,6 +13708,43 @@ function AlohandoteCRM() {
     return !hasCommercialData;
   }
 
+  async function reservationDepositRefs(reservationId) {
+    const numeric = Number(reservationId);
+    const filter = Number.isSafeInteger(numeric) && String(numeric) === reservationId
+      ? where("reservationId", "in", [reservationId, numeric])
+      : where("reservationId", "==", reservationId);
+    const matches = await getDocsFromServer(query(collection(db, "securityDeposits"), filter));
+    const canonical = doc(db, "securityDeposits", `reservation-${reservationId}`);
+    return Array.from(new Map([...matches.docs.map(snapshot=>snapshot.ref), canonical].map(ref=>[ref.id,ref])).values());
+  }
+
+  async function saveReservationVehicleTransfer(reservationId, previousVehicleId, payload) {
+    const now = new Date().toISOString();
+    if (!(isFirebaseReady && db)) {
+      const current = reservationsStore.items.find(row=>reservationKey(row) === reservationId);
+      if (!current || String(current.vehicleId || "") !== String(previousVehicleId || "")) throw new Error("El vehículo de la reserva cambió. Vuelve a abrirla.");
+      await reservationsStore.editItem(current.id, reservationTransferPatch(payload, current, now));
+      await securityDepositsStore.editMany(securityDepositsStore.items.flatMap(deposit=>{
+        const patch = depositVehiclePatch(deposit, reservationId, payload.vehicleId, now);
+        return patch ? [{id:deposit.id,payload:patch}] : [];
+      }));
+      return;
+    }
+    const target = doc(db, "reservations", reservationId);
+    const depositRefs = await reservationDepositRefs(reservationId);
+    await runTransaction(db, async tx=>{
+      const [parent, ...deposits] = await Promise.all([tx.get(target), ...depositRefs.map(ref=>tx.get(ref))]);
+      const current = parent.data();
+      if (!parent.exists() || String(current.vehicleId || "") !== String(previousVehicleId || "")) throw new Error("El vehículo de la reserva cambió. Vuelve a abrirla.");
+      tx.update(target, reservationTransferPatch(payload, current, now));
+      for (const deposit of deposits) {
+        if (!deposit.exists()) continue;
+        const patch = depositVehiclePatch(deposit.data(), reservationId, payload.vehicleId, now);
+        if (patch) tx.update(deposit.ref, patch);
+      }
+    });
+  }
+
   async function ensureVehicleReservationGuarantee(
     savedRecord = {},
     reservationRates = exchangeRates,
@@ -13596,9 +13760,6 @@ function AlohandoteCRM() {
     );
     if (requiredUsd <= 0) return null;
 
-    const existing = (securityDepositsStore.items || []).find(
-      (row) => String(row.reservationId || "") === reservationId,
-    );
     const receivedRaw = num(savedRecord.securityDepositReceivedAmount || 0);
     const currency = savedRecord.securityDepositCurrency || "USD";
     const isBs = currency === "Bs";
@@ -13639,15 +13800,47 @@ function AlohandoteCRM() {
       createdByUid: user?.uid || "",
       createdByName: sellerName(profile, user),
     };
-    if (existing?.id)
-      await securityDepositsStore.editItem(existing.id, payload);
-    else if (isFirebaseReady && db)
-      await setDoc(
-        doc(db, "securityDeposits", `reservation-${reservationId}`),
-        { ...payload, createdAt: now },
-        { merge: true },
-      );
-    else await securityDepositsStore.createItem({ ...payload, createdAt: now });
+    const existingGuaranteePatch = (deposit, vehicleId, targetRequiredUsd) => {
+      const link = depositVehiclePatch(deposit, reservationId, vehicleId, now);
+      if (deposit.status === "Pendiente" && depositCanFollowVehicle(deposit, reservationId) &&
+          !num(deposit.amountUsd) && num(deposit.requiredAmount) !== targetRequiredUsd) {
+        return {...link, requiredAmount:targetRequiredUsd, updatedAt:now};
+      }
+      return link;
+    };
+    if (isFirebaseReady && db) {
+      const parentRef = doc(db, "reservations", reservationId);
+      const refs = await reservationDepositRefs(reservationId);
+      await runTransaction(db, async tx=>{
+        const [parent, ...deposits] = await Promise.all([tx.get(parentRef), ...refs.map(ref=>tx.get(ref))]);
+        if (!parent.exists()) return;
+        const current = parent.data();
+        const currentRequiredUsd = num(current.depositAmount || current.securityDepositRequiredAmount);
+        if (normalizeStatus(current.status) !== "reserved" || currentRequiredUsd <= 0) return;
+        const existing = deposits.filter(row=>row.exists() && String(row.data().reservationId || "") === reservationId);
+        if (existing.length) {
+          for (const row of existing) {
+            const patch = existingGuaranteePatch(row.data(), current.vehicleId, currentRequiredUsd);
+            if (patch) tx.update(row.ref, patch);
+          }
+          return;
+        }
+        const canonical = deposits.find(row=>row.id === `reservation-${reservationId}`);
+        if (canonical?.exists() || /^(anulado|devuelto|retenido|liquidado)/i.test(current.securityDepositStatus || "")) return;
+        if (String(current.securityDepositReceivedAmount || "") !== String(savedRecord.securityDepositReceivedAmount || "")) return;
+        tx.set(canonical.ref, {...payload, vehicleId:current.vehicleId || "", requiredAmount:currentRequiredUsd, createdAt:now});
+      });
+    } else {
+      const existing = (securityDepositsStore.items || []).filter(row=>String(row.reservationId || "") === reservationId);
+      if (existing.length) {
+        await securityDepositsStore.editMany(existing.flatMap(row=>{
+          const patch = existingGuaranteePatch(row, savedRecord.vehicleId, requiredUsd);
+          return patch ? [{id:row.id,payload:patch}] : [];
+        }));
+      } else if (!/^(anulado|devuelto|retenido|liquidado)/i.test(savedRecord.securityDepositStatus || "")) {
+        await securityDepositsStore.createItem({...payload, createdAt:now});
+      }
+    }
     return payload;
   }
 
@@ -18145,6 +18338,7 @@ function AlohandoteCRM() {
     else if (row.module === "lodging") {
       await cleanupLinkedReservationArtifacts(row.source, "Alojamientos");
       await lodgingStore.removeItem(row.source.id);
+      await refreshLodgingExport(row.source.accommodationId);
     } else {
       await cleanupLinkedReservationArtifacts(row.source, "Renta Car");
       await reservationsStore.removeItem(row.source.id);
@@ -18378,8 +18572,7 @@ function AlohandoteCRM() {
       leads += 1;
     }
 
-    if (moduleName === "Alojamientos")
-      await removePublicIcalBlock(reservationId);
+    // Actualizar iCal solo tras confirmar la eliminación.
 
     return {
       expenses,
@@ -18477,20 +18670,7 @@ function AlohandoteCRM() {
     let deletionConfirmed = false;
     try {
     const accommodationId = String(reservation.accommodationId || "");
-    const aptForExport =
-      accommodations.find(
-        (apt) => String(apt.id || "") === accommodationId,
-      ) ||
-      (selectedAccommodation?.id === accommodationId
-        ? selectedAccommodation
-        : null);
-    const deletedIds = Array.from(
-      new Set(
-        [reservation.id, reservation.__docId, reservation._editingOriginalId]
-          .map((value) => String(value || "").trim())
-          .filter(Boolean),
-      ),
-    );
+    const aptForExport = accommodations.find(a=>String(a.id)===accommodationId)||{id:accommodationId};
     const maintenance = normalizeStatus(reservation.status) === "maintenance";
     let cleanup;
     if (maintenance) {
@@ -18501,28 +18681,9 @@ function AlohandoteCRM() {
       await lodgingStore.removeItem(reservation.id);
     }
     deletionConfirmed = true;
-    // El listener del store puede conservar temporalmente la reserva eliminada.
-    // La exclusión explícita evita republicarla mientras reconstruimos el feed.
-    let publicIcalSyncFailed = false;
-    if (aptForExport?.id) {
-      try {
-        await syncPublicIcalBlocksForAccommodation(
-          aptForExport,
-          [],
-          deletedIds,
-          true,
-        );
-      } catch (err) {
-        console.warn(
-          "No se pudo reconstruir export iCal después de eliminar reserva:",
-          err?.message || err,
-        );
-        publicIcalSyncFailed = true;
-        setError(
-          "La reserva se eliminó, pero no se pudo actualizar el calendario público. Usa Sincronizar/validar iCal antes de esperar la actualización de Airbnb.",
-        );
-      }
-    }
+    const publicIcalSyncFailed = !accommodationId || !isFirebaseReady || !db ||
+      (await syncPublicIcalBlocksForAccommodation(aptForExport))===null;
+    if(publicIcalSyncFailed)showSuccess("Reserva eliminada. Verificación iCal pendiente en "+(aptForExport.name||accommodationId)+".");
     await logAudit(
       "lodging_reservation_deleted",
       "Alojamientos",
@@ -18719,10 +18880,7 @@ ${noteLine}`.trim(),
       );
     } else {
       await lodgingStore.editItem(editingRefund.reservation.id, payload);
-      await upsertPublicIcalBlock({
-        ...payload,
-        id: editingRefund.reservation.id,
-      });
+      await refreshLodgingExport(editingRefund.reservation.accommodationId);
       await logAudit(
         "refund_registered",
         "Alojamientos",
@@ -19510,6 +19668,7 @@ ${noteLine}`.trim(),
     }
     if (!savedId)
       throw new Error("No se obtuvo el identificador de la reserva.");
+    const exportVerified=await refreshLodgingExport(payload.accommodationId,editingLodging.id && existingLodgingForEdit?.accommodationId);
     if (
       isFirebaseReady &&
       db &&
@@ -19607,27 +19766,7 @@ ${noteLine}`.trim(),
         });
       else await generalExpensesStore.createItem(payablePayload);
     }
-    // V223.5.2.11: después de guardar, reconstruimos el feed público completo del alojamiento.
-    // Esto evita bloqueos viejos o faltantes en Airbnb/Estei y mantiene registros limpios.
-    try {
-      const aptForExport =
-        accommodations.find(
-          (apt) =>
-            String(apt.id || "") === String(savedRecord.accommodationId || ""),
-        ) || selectedAccommodation;
-      if (aptForExport?.id)
-        await syncPublicIcalBlocksForAccommodation(
-          aptForExport,
-          [savedRecord],
-          [],
-          true,
-        );
-    } catch (err) {
-      console.warn(
-        "No se pudo reconstruir export iCal público después de guardar reserva:",
-        err?.message || err,
-      );
-    }
+    // El calendario se verificó inmediatamente después de guardar.
     if (status === "reserved") {
       await upsertLead("Alojamientos", payload, "cliente");
       await autoCreateCleaningTaskForLodgingReservation(savedRecord);
@@ -19675,6 +19814,7 @@ ${noteLine}`.trim(),
         : savedRecord,
     );
     setError("");
+    if(!exportVerified)console.warn("Reserva guardada. Verifica iCal en los alojamientos afectados.");
     showSuccess(
       status === "maintenance"
         ? "Mantenimiento guardado y automatizaciones ERP aplicadas"
@@ -19704,6 +19844,10 @@ ${noteLine}`.trim(),
     event?.preventDefault?.();
     const draft = updatedDraft || editingAccommodation;
     setError("");
+    if (!validAcquisitionDate(draft.acquisitionDate ?? "", caracasIsoDate())) {
+      setError("Indica una fecha de adquisición válida que no sea futura.");
+      return false;
+    }
     setAccommodationSaving(true);
     if (!draft.name?.trim()) {
       setAccommodationSaving(false);
@@ -19750,6 +19894,7 @@ ${noteLine}`.trim(),
         ).trim(),
         mapsUrl: draft.mapsUrl || "",
         investmentCost: Number(draft.investmentCost || 0),
+        acquisitionDate: draft.acquisitionDate ?? "",
         wifi: !!draft.wifi,
         equippedKitchen: !!draft.equippedKitchen,
         tvCount: draft.tvCount || "",
@@ -21106,7 +21251,7 @@ Las ausencias en calendarios completos se aplican en esta actualización.
 Cancelaciones explícitas: ${reconcileStats.explicitCancellations || 0}.
 Bloqueos históricos conservados: ${reconcileStats.preservedHistorical || 0}.
 Bloqueos de proveedores con error conservados: ${reconcileStats.preservedExternal || 0}.
-Reservas propias exportadas hacia Airbnb/Estei: ${exportedCount}.`;
+Exportación iCal · ${exportedCount??"sin verificar"}.`;
 
       if (failedCalendars.length) {
         const failures = failedCalendars
@@ -21350,8 +21495,9 @@ No se desvincularon calendarios.`);
     }
   }
 
+  const inventoryReadyForIcal=mayStartIcal(vehiclesStore,accommodationsStore,lodgingStore);
   useEffect(() => {
-    if (!isFirebaseReady || !accommodations.length) return undefined;
+    if (!inventoryReadyForIcal || !isFirebaseReady || !accommodations.length) return undefined;
     // Heartbeat liviano: revisa cada 5 min, pero sincroniza solo cuando vence la ventana real.
     const initialTimer = setTimeout(() => {
       syncAllExternalIcalsSilent();
@@ -21366,7 +21512,7 @@ No se desvincularon calendarios.`);
       clearTimeout(initialTimer);
       clearInterval(timer);
     };
-  }, [isFirebaseReady, accommodations, lodgingStore.items.length]);
+  }, [inventoryReadyForIcal, isFirebaseReady, accommodations, lodgingStore.items.length]);
 
   async function clearSelectedAccommodationIcalBookings() {
     if (!selectedAccommodation?.id) return;
@@ -21420,6 +21566,7 @@ No se desvincularon calendarios.`);
     const url = lodgingIcalUrl(apt?.id);
     if (!url) return;
     const exported = await syncPublicIcalBlocksForAccommodation(apt);
+    if(exported===null)return alert("No se pudo verificar iCal. Revisa el calendario.");
     navigator.clipboard?.writeText(url);
     alert(`Link iCal de tu sistema copiado. Pégalo en Airbnb/Booking para que esas plataformas lean las fechas bloqueadas:
 ${url}
@@ -21431,32 +21578,12 @@ Bloqueos públicos sincronizados: ${exported}`);
     const url = lodgingIcalUrl(apt?.id);
     if (!url) return;
     try {
-      const syncedCount = await syncPublicIcalBlocksForAccommodation(apt);
-      const response = await fetch(
-        `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`,
-        { cache: "no-store" },
-      );
-      const text = await response.text();
-      const eventCount = (text.match(/BEGIN:VEVENT/g) || []).length;
-      if (!response.ok || !text.includes("BEGIN:VCALENDAR")) {
-        alert(`El link respondió, pero Airbnb no podrá leerlo correctamente.
-HTTP: ${response.status}
-Respuesta: ${text.slice(0, 180)}
-
-Si estás probando en localhost, eso es normal: Airbnb/Estei solo leen el link de producción Vercel.`);
-        return;
-      }
-      alert(`iCal válido para Airbnb.
-Bloqueos sincronizados desde el sistema: ${syncedCount}
-Eventos exportados con fecha de salida exclusiva para Airbnb: ${eventCount}
-
-Abre el link en una pestaña para verificarlo:
-${url}`);
-      window.open(url, "_blank");
+      const count=await syncPublicIcalBlocksForAccommodation(apt,[],[],true);
+      alert("iCal verificado para "+(apt.name||apt.id)+". "+count+" eventos coinciden en entrada y salida. Airbnb y Estei actualizan por separado.");
     } catch (err) {
       console.error(err);
       alert(
-        "No se pudo validar el link iCal. Revisa que Vercel haya desplegado correctamente y que las reglas Firestore estén publicadas.",
+        "iCal pendiente · "+(apt.name||apt.id)+" · "+(err.code||err.message||"Error de red"),
       );
     }
   }
@@ -24370,15 +24497,14 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
     return (
       (securityDepositsStore.items || []).find(
         (item) =>
-          String(item.reservationId || "") ===
-            String(reservation.id || reservation.__docId || "") &&
+          String(item.reservationId || "") === reservationKey(reservation) &&
           item.status !== "Anulado",
       ) || null
     );
   }
 
   function openSecurityDepositForm(reservation = {}) {
-    const reservationId = reservation.id || reservation.__docId || "";
+    const reservationId = reservationKey(reservation);
     if (!reservationId) {
       setError("Guarda primero la reserva para registrar la garantía.");
       return;
@@ -24390,7 +24516,7 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
     );
     setSecurityDepositParentReservation(reservation);
     setEditingSecurityDeposit({
-      id: existing?.id || "",
+      id: reservationKey(existing),
       reservationId,
       vehicleId: reservation.vehicleId || "",
       customerName: reservation.customerName || "",
@@ -24446,8 +24572,7 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
     }
     const reservation = reservationsStore.items.find(
       (item) =>
-        String(item.id || item.__docId || "") ===
-        String(draft.reservationId || ""),
+        reservationKey(item) === String(draft.reservationId || ""),
     );
     if (!reservation) {
       setError("No se encontró la reserva vinculada.");
@@ -24511,10 +24636,7 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
       retainedAmountUsd: num(draft.retainedAmountUsd || 0),
       updatedAt: now,
     };
-    if (draft.id) await securityDepositsStore.editItem(draft.id, payload);
-    else await securityDepositsStore.createItem(payload);
-
-    await reservationsStore.editItem(draft.reservationId, {
+    const guaranteeParentPatch = {
       securityDepositStatus: status,
       securityDepositReceivedAmount: String(receivedRaw),
       securityDepositAmountUsd: String(receivedUsd),
@@ -24527,7 +24649,46 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
       securityDepositValidatedAt: now,
       securityDepositValidatedBy: payload.validatedByName,
       securityDepositCustodyOpen: true,
-    });
+    };
+    try {
+      if (isFirebaseReady && db) {
+        const reservationId = String(draft.reservationId);
+        const parentRef = doc(db, "reservations", reservationId);
+        const refs = await reservationDepositRefs(reservationId);
+        if (draft.id && !refs.some(ref=>ref.id===draft.id)) refs.push(doc(db,"securityDeposits",draft.id));
+        await runTransaction(db, async tx=>{
+          const [parent, ...deposits] = await Promise.all([tx.get(parentRef), ...refs.map(ref=>tx.get(ref))]);
+          if (!parent.exists()) throw new Error("La reserva vinculada ya no existe.");
+          const current = parent.data();
+          if (String(current.vehicleId || "") !== String(reservation.vehicleId || ""))
+            throw new Error("El vehículo cambió. Vuelve a abrir la garantía antes de guardarla.");
+          const linked = deposits.filter(row=>row.exists() && String(row.data().reservationId || "")===reservationId);
+          const active = linked.filter(row=>row.data().status!=="Anulado");
+          const existing = draft.id ? active.find(row=>row.id===draft.id) : active[0];
+          if (active.length>1 || (draft.id && !existing)) throw new Error("La garantía vinculada cambió. Vuelve a abrirla.");
+          if (existing && !depositCanFollowVehicle(existing.data(), reservationId))
+            throw new Error("La garantía ya fue liquidada. Revisa el movimiento registrado.");
+          if (!draft.id && (Number(existing?.data().amountUsd)>0 || Number(current.securityDepositAmountUsd)>0))
+            throw new Error("La garantía ya fue recibida. Vuelve a abrirla antes de editarla.");
+          if (String(current.securityDepositValidatedAt || "") !== String(reservation.securityDepositValidatedAt || ""))
+            throw new Error("La garantía se actualizó. Vuelve a abrirla antes de editarla.");
+          if (existing) tx.update(existing.ref, payload);
+          else {
+            const canonical = deposits.find(row=>row.id===`reservation-${reservationId}`);
+            const target = canonical.exists() ? doc(collection(db,"securityDeposits")) : canonical.ref;
+            tx.set(target,{...payload,createdAt:now});
+          }
+          tx.update(parentRef, guaranteeParentPatch);
+        });
+      } else {
+        if (draft.id) await securityDepositsStore.editItem(draft.id, payload);
+        else await securityDepositsStore.createItem(payload);
+        await reservationsStore.editItem(draft.reservationId, guaranteeParentPatch);
+      }
+    } catch (error) {
+      setError(`No se pudo registrar la garantía: ${error?.message || "revisa la conexión."}`);
+      return;
+    }
     await logAudit(
       "security_deposit_received",
       "Renta Car",
@@ -24590,12 +24751,15 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
     const deductions = Array.isArray(deposit.deductions)
       ? deposit.deductions
       : [];
+    const reservationId = String(deposit.reservationId || reservationKey(reservation));
+    const currentReservation = reservationsStore.items.find(row=>reservationKey(row) === reservationId || String(row.id || "") === reservationId);
     const settlementDraft = {
       ...deposit,
-      reservationId:
-        reservation.id || reservation.__docId || deposit.reservationId || "",
-      vehicleId: reservation.vehicleId || deposit.vehicleId || "",
-      customerName: reservation.customerName || deposit.customerName || "",
+      reservationId,
+      vehicleId: currentReservation?.vehicleId || deposit.vehicleId || "",
+      _reservationAvailable: Boolean(currentReservation),
+      _depositVehicleId: deposit.vehicleId || "",
+      customerName: currentReservation?.customerName || reservation.customerName || deposit.customerName || "",
       depositAmountUsd: num(deposit.amountUsd),
       depositAmountBs: num(deposit.amountBs),
       currency: deposit.currency || "USD",
@@ -24925,9 +25089,7 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
           : "Retenido parcialmente";
 
     const reservation = reservationsStore.items.find(
-      (item) =>
-        String(item.id || item.__docId || "") ===
-        String(draft.reservationId || ""),
+      (item) => reservationKey(item) === String(draft.reservationId || ""),
     );
 
     const includedAmount = num(draft.reservationAppliedDepositAmountUsd);
@@ -24980,9 +25142,12 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
         securityDepositSettledBy: payload.settledByName,
         securityDepositCustodyOpen: false,
     };
-    const settlementRows = depositIncomeRows([{...draft,...payload}], reservation ? [reservation] : [], vehicles);
-    const additionalPayload = additionalDepositReceivable({...draft,...payload}, settlementRows,
-      {now,responsible:sellerName(profile,user),uid:user?.uid||"",email:user?.email||""});
+    const buildReceivable = (vehicleId, parent) => {
+      const settled = {...draft, ...payload, vehicleId};
+      const settlementRows = depositIncomeRows([settled], parent ? [parent] : [], vehicles);
+      return additionalDepositReceivable(settled, settlementRows,
+        {now,responsible:sellerName(profile,user),uid:user?.uid||"",email:user?.email||""});
+    };
     const additionalId = `deposit-extra-${draft.__docId || draft.id}`;
     if (isFirebaseReady && db) {
       const depositRef = doc(db, "securityDeposits", draft.__docId || draft.id);
@@ -24995,17 +25160,23 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
           throw new Error("Esta garantía ya fue liquidada o anulada. Actualiza la lista.");
         if (Math.abs(num(depositSnap.data().amountUsd) - totals.depositUsd) > 0.001)
           throw new Error("El monto de la garantía cambió. Vuelve a abrirla antes de liquidar.");
-        if (String(depositSnap.data().reservationId || "") !== String(draft.reservationId || "") ||
-            (depositSnap.data().vehicleId && String(depositSnap.data().vehicleId) !== String(draft.vehicleId || "")) ||
-            (parentSnap?.exists() && String(parentSnap.data().vehicleId || "") !== String(reservation?.vehicleId || "")))
-          throw new Error("El vehículo o la reserva de esta garantía cambió. Vuelve a abrir la liquidación.");
-        tx.update(depositRef, {...payload, depositIncomeVersion:161});
+        const parent = parentSnap?.exists() ? {...parentSnap.data(), __docId:parentSnap.id} : null;
+        const vehicleId = settlementVehicleLink(depositSnap.data(), parent, draft);
+        if (includedAmount > num(parent?.totalAmount) + 0.001)
+          throw new Error("El importe incluido supera el total vigente de la reserva.");
+        const additionalPayload = buildReceivable(vehicleId, parent);
+        tx.update(depositRef, {...payload, vehicleId, depositIncomeVersion:161});
         if (additionalPayload) tx.set(doc(db,"generalExpenses",additionalId), {...additionalPayload,createdAt:now});
         // update, nunca set: una liquidación no debe recrear la reserva borrada.
         if (parentSnap?.exists()) tx.update(parentRef, parentPatch);
       });
     } else {
-      await securityDepositsStore.editItem(draft.id, {...payload,depositIncomeVersion:161});
+      const deposit = securityDepositsStore.items.find(row=>reservationKey(row) === reservationKey(draft));
+      if (!deposit || deposit.custodyOpen === false || deposit.status === "Anulado")
+        throw new Error("Esta garantía ya no está abierta.");
+      const vehicleId = settlementVehicleLink(deposit, reservation, draft);
+      const additionalPayload = buildReceivable(vehicleId, reservation);
+      await securityDepositsStore.editItem(draft.id, {...payload,vehicleId,depositIncomeVersion:161});
       if (reservation) await reservationsStore.editItem(reservation.id, parentPatch);
       if (additionalPayload) {
         const existing=(generalExpensesStore.items||[]).find(row=>row.sourceDepositId===draft.id);
@@ -25814,7 +25985,12 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
         maintenanceSaved = true;
         setEditingReservation((draft) => ({ ...draft, id: savedId, __docId: savedId }));
       } else if (resolvedEditingId) {
-        await reservationsStore.editItem(resolvedEditingId, payload);
+        const priorVehicle = storedReservationForEdit?.vehicleId;
+        if (storedReservationForEdit && String(priorVehicle || "") !== String(payload.vehicleId || "")) {
+          await saveReservationVehicleTransfer(String(resolvedEditingId), priorVehicle, payload);
+        } else {
+          await reservationsStore.editItem(resolvedEditingId, payload);
+        }
       } else if (isFirebaseReady && db) {
         // Mobile: usar un ID conocido antes de escribir permite verificar la
         // persistencia y evita mostrar éxito sobre una creación no confirmada.
@@ -27886,6 +28062,12 @@ ${catalogScript}
     setError("");
     setVehicleFormError("");
     if (vehicleSaving) return false;
+    if (!validAcquisitionDate(draft.acquisitionDate ?? "", caracasIsoDate())) {
+      const message = "Indica una fecha de adquisición válida que no sea futura.";
+      setVehicleFormError(message);
+      setError(message);
+      return false;
+    }
     if (!canManageVehicles) {
       const message = "Tu perfil no puede modificar vehículos.";
       setVehicleFormError(message);
@@ -27996,6 +28178,7 @@ ${catalogScript}
             : "Administrador",
         mapsUrl: draft.mapsUrl?.trim() || "",
         investmentCost: Number(draft.investmentCost || 0),
+        acquisitionDate: draft.acquisitionDate ?? "",
         pricePerKm: Number(draft.pricePerKm || KM_RATE),
         transferPricePerKm: Number(
           draft.transferPricePerKm ||
@@ -35344,11 +35527,9 @@ ${catalogScript}
                 );
               })}
               {!visibleCommercialVehicles.length && (
-                <div className="empty-state">
-                  {isAllianceReadonly
+                <AssetReadNotice store={vehiclesStore} kind="vehículos" empty={isAllianceReadonly
                     ? "No hay vehículos propios disponibles para consulta."
-                    : "No hay vehículos comerciales disponibles para alquiler."}
-                </div>
+                    : "No hay vehículos comerciales disponibles para alquiler."} />
               )}
               {canManageVehicles && (
                 <button
@@ -35533,11 +35714,9 @@ ${catalogScript}
                 );
               })}
               {!visibleAccommodations.length && (
-                <div className="empty-state">
-                  {isAllianceReadonly
+                <AssetReadNotice store={accommodationsStore} kind="alojamientos" empty={isAllianceReadonly
                     ? "No hay alojamientos propios disponibles para consulta."
-                    : "No hay alojamientos registrados."}
-                </div>
+                    : "No hay alojamientos registrados."} />
               )}
               {canManageVehicles && selectedAccommodation?.id && (
                 <button
@@ -43302,7 +43481,11 @@ ${catalogScript}
               pruebas de completitud.
             </div>
           )}
-          {!selectedVehicle ? (
+          {!visibleCommercialVehicles.length ? (
+            <AssetReadNotice store={vehiclesStore} kind="vehículos" empty={isAllianceReadonly
+                    ? "No hay vehículos propios disponibles para consulta."
+                    : "No hay vehículos comerciales disponibles para alquiler."} />
+          ) : !selectedVehicle ? (
             <div className="empty-module-state">
               <h3>Selecciona un vehículo</h3>
               <p>
@@ -44866,6 +45049,7 @@ ${catalogScript}
                       <span>
                         Utilidad/km <b>{money(row.utilidadPorKm)}</b>
                       </span>
+                      <AssetAcquisitionMetrics row={row} />
                     </div>
                     <em>Ver detalle →</em>
                   </button>
@@ -44935,6 +45119,7 @@ ${catalogScript}
                       <span>
                         Ingreso/noche <b>{money(row.ingresoPorNoche)}</b>
                       </span>
+                      <AssetAcquisitionMetrics row={row} />
                     </div>
                     <em>Ver detalle →</em>
                   </button>
@@ -45058,7 +45243,17 @@ ${catalogScript}
               ))}
             </select>
           </label>
-          {!selectedAccommodation ? (
+          {selectedAccommodation && canManageVehicles && (
+            <div role="status" style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:10,padding:"10px 12px",borderRadius:12,background:currentCheck?.state==="error"?"#fff1f1":"#f6f6f0",color:currentCheck?.state==="ok"?"#185942":currentCheck?.state==="error"?"#932139":"#443931",fontSize:14}}>
+              <span style={{flex:"1 1 210px"}}>{currentCheck?.message||"iCal · Sin verificar en esta sesión"}</span>
+              <button type="button" className="secondary" disabled={currentCheck?.state==="busy"} onClick={()=>testAccommodationIcalLink(selectedAccommodation)}>Verificar iCal</button>
+            </div>
+          )}
+          {!visibleAccommodations.length ? (
+            <AssetReadNotice store={accommodationsStore} kind="alojamientos" empty={isAllianceReadonly
+                    ? "No hay alojamientos propios disponibles para consulta."
+                    : "No hay alojamientos registrados."} />
+          ) : !selectedAccommodation ? (
             <div className="empty-module-state">
               <h3>Selecciona un alojamiento</h3>
               <p>
@@ -47292,6 +47487,7 @@ ${catalogScript}
               </div>
             ) : profitabilityDetail.kind === "vehicle" ? (
               <div className="profitability-modal-summary">
+                <div className="profitability-card-metrics"><AssetAcquisitionMetrics row={profitabilityDetail.row} /></div>
                 <div>
                   <span>Ingresos</span>
                   <strong>{money(profitabilityDetail.row.totalIncome)}</strong>
@@ -47351,6 +47547,7 @@ ${catalogScript}
               </div>
             ) : profitabilityDetail.kind === "lodging" ? (
               <div className="profitability-modal-summary">
+                <div className="profitability-card-metrics"><AssetAcquisitionMetrics row={profitabilityDetail.row} /></div>
                 <div>
                   <span>Ingresos</span>
                   <strong>{money(profitabilityDetail.row.totalIncome)}</strong>
@@ -47882,6 +48079,14 @@ ${catalogScript}
               </button>
             </div>
             {error && <div className="form-error" role="alert">{error}</div>}
+            {settlingSecurityDeposit._reservationAvailable &&
+              settlingSecurityDeposit.vehicleId &&
+              String(settlingSecurityDeposit.vehicleId) !== String(settlingSecurityDeposit._depositVehicleId || "") && (
+              <div className="notice">
+                <AlertCircle size={18} /> Al confirmar, la garantía se vinculará al vehículo actual de la reserva
+                {" · "}{vehicles.find(item=>String(item.id)===String(settlingSecurityDeposit.vehicleId))?.name || "vehículo de reemplazo"}.
+              </div>
+            )}
             <div className="notice">
               <AlertCircle size={18} /> Las deducciones se retienen de la
               garantía. La devolución reduce la Caja; la retención se
@@ -52862,6 +53067,12 @@ ${catalogScript}
               </div>
             )}
             {error && <div className="form-error">{error}</div>}
+            {checkForLodging(editingLodging)?.state==="error" && (
+              <div role="status" style={{background:"#fff5db",color:"#654800",padding:12,borderRadius:10,fontSize:14}}>
+                <strong>{checkForLodging(editingLodging).message}</strong>
+                <div>Este aviso corresponde al calendario externo del alojamiento. Comprueba el estado de la reserva antes de volver a guardarla.</div>
+              </div>
+            )}
             {editingLodging._reservationSavedAt && (
               <div className="reservation-save-confirmed" role="status">
                 <strong>Reserva guardada</strong>

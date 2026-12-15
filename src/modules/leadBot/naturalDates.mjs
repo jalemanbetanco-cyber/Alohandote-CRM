@@ -101,10 +101,28 @@ function spokenDateText(input,previous,service){
 }
 export function parseNaturalRequest(input,{now=new Date(),previous={},service='car'}={}){
  const words={una:1,un:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12};
- let text=spokenDateText(input,previous,service).replace(/\b(una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)(?=\s+(?:de|por)\s+la\s+(?:manana|tarde|noche))/g,w=>String(words[w])).replace(/\b(a las?|las?)\s+(una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,(_,prefix,w)=>prefix+' '+words[w]).replace(/\b(\d{1,2})\s+y\s+(media|cuarto)(?=\s+(?:de|por)\s+la)/g,(_,hour,part)=>hour+':'+(part==='media'?'30':'15'));
+ const clockInput=service==='car'?norm(input).replace(/\b(devuelvo|devolver|devolucion|regreso)\s+(?=\d{1,2}\s*(?:[ap]\s*\.?\s*m\b|de la (?:tarde|manana|noche)))/g,'$1 a las '):input;
+ let text=spokenDateText(clockInput,previous,service).replace(/\b(una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)(?=\s+(?:de|por)\s+la\s+(?:manana|tarde|noche))/g,w=>String(words[w])).replace(/\b(a las?|las?)\s+(una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,(_,prefix,w)=>prefix+' '+words[w]).replace(/\b(\d{1,2})\s+y\s+(media|cuarto)(?=\s+(?:de|por)\s+la)/g,(_,hour,part)=>hour+':'+(part==='media'?'30':'15'));
+ if(service==='car'){
+  text=text.trim().replace(/\b([ap])\s*\.?\s*m\b\.?/g,'$1m')
+   .replace(/(\d)\s*([ap])\s*\.?\s*m\b\.?/g,'$1$2m')
+   .replace(/\b(una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)(?=\s+(?:[ap]m|y (?:media|cuarto))\b)/g,w=>String(words[w]))
+   .replace(/\b(\d{1,2})\s+y\s+(media|cuarto)\b/g,(_,h,m)=>h+':'+(m==='media'?'30':'15'))
+   .replace(/\b(\d{1,2})[.](\d{2})(?=\s*[ap]m\b)/g,'$1:$2')
+   .replace(/(\d)\s+(?:de la |en la |por la )?madrugada\b/g,'$1 am')
+   .replace(/(\d)\s+en la (tarde|noche|manana)\b/g,'$1 de la $2');
+  if(previous.deliveryTime&&/^(?:(?:lo )?(?:devuelvo|devolver|devolucion) )?(?:a )?(?:la )?misma hora[.!]?$/.test(text)){const data={...previous,returnTime:previous.deliveryTime};delete data.ambiguousTime;delete data.ambiguousHour;return {data,error:'',recognized:true};}
+  if(previous.startDate&&previous.endDate&&/^(?:[1-9]|1[0-2])$/.test(text))text='a las '+text;
+ }
  const today=new Date(new Date(now).getTime()-4*3600000).toISOString().slice(0,10),data={...previous};
  if(previous.ambiguousTime&&previous.ambiguousHour&&/^(?:(?:de|por)\s+la\s+)?(manana|tarde|noche|am|pm)[.!]?$/.test(text)){const period=text.match(/manana|tarde|noche|am|pm/)[0];let [hour,minute]=previous.ambiguousHour.split(':').map(Number);hour=hour%12+(['tarde','noche','pm'].includes(period)?12:0);data[previous.ambiguousTime]=pad(hour)+':'+pad(minute);delete data.ambiguousTime;delete data.ambiguousHour;return {data,error:'',recognized:true};}
  const dates=dateTokens(text,today,previous,service),times=timeTokens(text);let error='';
+ if(service==='car'){
+  for(const t of times){
+   const raw=text.slice(t.index,t.end).trim();
+   if(t.value&&/^(?:[1-9]|1[01]):[0-5]\d$/.test(raw))t.ambiguous=true;
+  }
+ }
  // In an accommodation request, a month/day without a year means the next upcoming occurrence.
  // This avoids assigning January or February in the past when the client means the coming year.
  if(service==='lodging'){
@@ -126,7 +144,7 @@ export function parseNaturalRequest(input,{now=new Date(),previous={},service='c
    if(!target&&kind==='Time'&&tokens.length===1&&previous.ambiguousTime)target=previous.ambiguousTime==='returnTime'?'end':'start';
    if(!target)target=tokens.length===2?(i?'end':'start'):!data[first]?'start':!data[second]?'end':'start';
    const key=target==='end'?second:first;
-   if(t.ambiguous){delete data[key];data.ambiguousTime=key;data.ambiguousHour=t.value;error=`¿La hora de ${target==='end'?'devolución':'recepción'} es por la mañana o por la tarde? Por ejemplo: 10 a. m. o 10 p. m.`;return;}
+   if(t.ambiguous&&t.value){delete data[key];data.ambiguousTime=key;data.ambiguousHour=t.value;error=`¿La hora de ${target==='end'?'devolución':'recepción'} es ${Number(t.value.slice(0,2))}:${t.value.slice(3)} a. m. o p. m.?`;return;}
    if(!t.value||t.error){delete data[key];error=t.error||(kind==='Date'?'No pude reconocer esa fecha. Indícame el día y el mes para revisarla.':'No pude reconocer esa hora. Indícame nuevamente el horario, por favor.');return;}
    data[key]=t.value;t.key=key;
   });
@@ -138,10 +156,14 @@ export function parseNaturalRequest(input,{now=new Date(),previous={},service='c
   if(endToken.month&&!endToken.explicitYear){const [y,month]=toParts(data.startDate);data.endDate=iso(y+(endToken.month<month?1:0),endToken.month,endToken.day);}
  }
  assign(times,'Time');
+ if(service==='car'&&times.length===2&&times.every(t=>t.ambiguous)){
+  delete data.ambiguousTime;delete data.ambiguousHour;
+  error='¿Me confirmas ambas horas con a. m. o p. m.? Por ejemplo, recepción a las 4 p. m. y devolución a las 5 p. m.';
+ }
  // A direct AM/PM clarification only fills the specific ambiguous slot.
  if(!times.length&&previous.ambiguousTime){const period=/\b(manana|tarde|noche|am|pm)\b/.exec(text);if(period){error='Indícame también la hora; por ejemplo: 10 de la mañana.';}}
- if(times.some(t=>t.value&&!t.ambiguous)){delete data.ambiguousTime;delete data.ambiguousHour;}
- if(times.length===1&&times[0].value&&!times[0].ambiguous&&/\b(misma hora|ambos dias|ambas fechas|las dos|ambos a|ambas a)\b/.test(text)){data.deliveryTime=times[0].value;data.returnTime=times[0].value;}
+ if(!times.some(t=>t.ambiguous)&&times.some(t=>t.value&&!t.ambiguous)){delete data.ambiguousTime;delete data.ambiguousHour;}
+ if(times.length===1&&times[0].value&&!times[0].ambiguous&&/\b(misma hora|ambos dias|ambas fechas|ambos a|ambas a)\b/.test(text)){data.deliveryTime=times[0].value;data.returnTime=times[0].value;}
  return {data,error,recognized:dates.length+times.length>0};
 }
 export function missingCarQuestion(data){

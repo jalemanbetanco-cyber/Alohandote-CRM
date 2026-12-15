@@ -16,7 +16,7 @@ test('voice to text and conversion through actual drain plus operational reactiv
  const resolved={mode:'bot',stage:'options_sent',proposal:p,messages:[{type:'text',text:'Catálogo '+url}],diagnostic:''};
  const stubs={
  'orchestration':"export const coalesceInbox=async()=>0,mustSearchFlow=()=>false,catalogReference=p=>({url:p.url,expiresAt:p.expiresAt});",
- 'catalogQuality':"export const recordCatalogQuality=async()=>{},classifySearch=()=> 'catalogSent';",
+ 'catalogQuality':"export const recordCatalogQuality=async()=>{},classifySearch=r=>r.proposal?.status==='no-options'?'noOptions':'catalogSent';",
  'humanPriority':"export const humanPriority=()=>({hold:false}),commercialAfterHuman=()=>false,greetingAfterHuman=()=>false,humanEchoPatch=()=>null,lastHumanAction=()=>0,newerHumanAction=()=>false;",
  'complementaryService':"export const complementaryRequest=()=>null,offeredComplement=()=>null;",
  'commercialAdvisor':"export const advisorAnswer=async()=>({delegateFlow:true}),normalizeCommercialFragment=e=>e;",
@@ -35,7 +35,7 @@ test('voice to text and conversion through actual drain plus operational reactiv
  'flow':"export const freshSession=()=>({mode:'bot',stage:'service',data:{}}),stepSession=(s,e)=>({session:{...s,serviceKey:s.serviceKey||'car',stage:'availability_search',data:{...s.data,testInput:e.text}},availability:true,reply:'',messages:[],handoff:false}),leadProjection=s=>({botNeedsHuman:s.mode==='human'}),newCommercialRequest=()=>false,commercialService=()=>'';"
  };
  for(const [name,body] of Object.entries(stubs))await writeFile(join(dir,name+'.mjs'),body);
- const transformed=source.replace("from './learningMemory.mjs'","from '"+new URL('../lib/lead-bot/learningMemory.mjs',import.meta.url).href+"'").replace("from './dynamicKnowledge.mjs'","from '"+new URL('../lib/lead-bot/dynamicKnowledge.mjs',import.meta.url).href+"'").replace("from '../../src/modules/leadBot/naturalDates.mjs'","from '"+new URL('../src/modules/leadBot/naturalDates.mjs',import.meta.url).href+"'").replace("from './inboundMedia.mjs'","from '"+new URL('../lib/lead-bot/inboundMedia.mjs',import.meta.url).href+"'").replace("from './lifecycle.mjs'","from '"+new URL('../lib/lead-bot/lifecycle.mjs',import.meta.url).href+"'").replace("from './conversion.mjs'","from '"+realConversion+"'").replace("from '../../src/modules/leadBot/flow.mjs'","from './flow.mjs'");
+ const transformed=source.replace("import('./opportunities.mjs')","import('"+new URL('../lib/lead-bot/opportunities.mjs',import.meta.url).href+"')").replace("from './learningMemory.mjs'","from '"+new URL('../lib/lead-bot/learningMemory.mjs',import.meta.url).href+"'").replace("from './dynamicKnowledge.mjs'","from '"+new URL('../lib/lead-bot/dynamicKnowledge.mjs',import.meta.url).href+"'").replace("from '../../src/modules/leadBot/naturalDates.mjs'","from '"+new URL('../src/modules/leadBot/naturalDates.mjs',import.meta.url).href+"'").replace("from './inboundMedia.mjs'","from '"+new URL('../lib/lead-bot/inboundMedia.mjs',import.meta.url).href+"'").replace("from './lifecycle.mjs'","from '"+new URL('../lib/lead-bot/lifecycle.mjs',import.meta.url).href+"'").replace("from './conversion.mjs'","from '"+realConversion+"'").replace("from '../../src/modules/leadBot/flow.mjs'","from './flow.mjs'");
  await writeFile(join(dir,'engine.mjs'),transformed);
  const {drain}=await import(pathToFileURL(join(dir,'engine.mjs')));
  const map=new Map();const clone=x=>structuredClone(x);
@@ -158,5 +158,17 @@ test('voice to text and conversion through actual drain plus operational reactiv
 
 
 
+ const opportunitySession='a'.repeat(64), opportunityPath='leadBotSessions/'+opportunitySession;
+ map.set(opportunityPath,{mode:'bot',stage:'car_quote',serviceKey:'car',cycle:12,data:{startDate:'2026-12-15',endDate:'2026-12-18',deliveryTime:'10:00',returnTime:'10:00'}});
+ inbound('opportunity-inbound','Necesito un vehículo del 15 al 18');
+ map.set(opportunityPath+'/inbox/opportunity-inbound',map.get(state+'/inbox/opportunity-inbound'));
+ map.delete(state+'/inbox/opportunity-inbound');
+ db.result={mode:'bot',stage:'options_empty',proposal:{status:'no-options',checkedAt:now,query:{startDate:'2026-12-15',endDate:'2026-12-18',deliveryTime:'10:00',returnTime:'10:00',people:2}},messages:[{type:'text',text:'Por ahora no hay opciones.'}]};
+ await drain(db,opportunitySession,opts);
+ const opportunity=[...map.entries()].find(([path])=>path.includes('/commercialOpportunities/'));
+ assert.equal(opportunity?.[1].status,'pending');
+ assert.equal(opportunity?.[1].request.people,2);
+ assert.equal(opportunity?.[1].leadId,'lead-bot-'+opportunitySession+'-12');
+ assert.equal(sent.at(-1),'Por ahora no hay opciones.');
  }finally{globalThis.fetch=savedFetch;await rm(dir,{recursive:true,force:true});}
 });

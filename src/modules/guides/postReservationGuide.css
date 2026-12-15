@@ -1,0 +1,5 @@
+.prg-action{grid-column:1/-1;flex:1 1 100%;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:10px 0 2px;font-size:13px}
+.prg-action .prg-send{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 16px;border-radius:12px;background:#246649;color:#fff;text-decoration:none;font-weight:600;line-height:1.4;text-align:center}
+.prg-action .prg-send:hover{background:#1b523a}.prg-action .prg-send:focus-visible{outline:3px solid #ba945c;outline-offset:3px}
+.prg-action small{font-size:12px;color:#686058;overflow-wrap:anywhere}.prg-action p{margin:0;flex:1 1 200px;line-height:1.5}.prg-action button{min-height:44px}.prg-unavailable{color:#785724}
+@media(max-width:600px){.prg-action{align-items:stretch}.prg-action .prg-send{width:100%;box-sizing:border-box}.prg-action small{width:100%;text-align:center}}

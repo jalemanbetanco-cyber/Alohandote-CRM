@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {DB} from './lead-bot-179.test.mjs';
+import {DEFAULT_CONFIG} from '../src/modules/leadBot/config.mjs';
+import {freshSession,stepSession} from '../src/modules/leadBot/flow.mjs';
+import {authorizationPeriod} from '../src/modules/leadBot/authorizationPeriod.mjs';
+import {carRequest,carRows,carTimeParts} from '../src/modules/leadBot/carAvailabilityCore.mjs';
+import {availabilityAdmin,readAvailabilitySettings} from '../lib/lead-bot/availability.mjs';
+import {resolveCarAvailability} from '../lib/lead-bot/carAvailability.mjs';
+import {enqueue,drain} from '../lib/lead-bot/engine.mjs';
+const now=Date.parse('2026-12-03T15:00:00Z'),date=new Date(now),timing={startDate:'2026-12-12',endDate:'2026-12-14',deliveryTime:'10:00',returnTime:'10:00'},q=carRequest(timing,date);
+assert.equal(q.days,2,'return date does not add a billing day');
+assert.equal(carRequest({...timing,endDate:'2026-12-12',returnTime:'15:00'},date).days,1);
+assert.throws(()=>carRequest({...timing,endDate:'2026-12-12',returnTime:'09:00'},date));assert.throws(()=>carRequest({...timing,startDate:'2026-02-31'},date));assert.deepEqual(carTimeParts('10 am y 2:30 pm'),['10:00','14:30']);
+assert.deepEqual(authorizationPeriod(12,date),{from:'2026-12-03',to:'2027-12-03'});assert.deepEqual(authorizationPeriod(6,new Date('2026-08-31T16:00Z')),{from:'2026-08-31',to:'2027-02-28'});
+const car={id:'a60',name:'Dongfeng A60',active:true,operationalRole:'rental',dailyRentalRate:60,washVacuumFee:10,photos:['https://example.com/a60.jpg'],plate:'PRIVATE',ownerDocument:'PRIVATE'};
+assert.equal(carRows([car],[],[],q)[0].totalPrice,130);
+assert.equal(carRows([{...car,rentable:false}],[],[],q).length,0);
+assert.equal(carRows([car],[{vehicleId:'a60',status:'reserved',startDate:'2026-12-14',endDate:'2026-12-15'}],[],q)[0].available,false);
+assert.equal(carRows([car],[{vehicleId:'a60',status:'cancelled',startDate:'2026-12-14',endDate:'2026-12-15'}],[],q)[0].available,true);
+const trip={serviceType:'transfer',status:'Reservada',logisticsVehicleId:'a60',startDateTime:'2026-12-12T08:00',endDateTime:'2026-12-12T09:00'};
+assert.equal(carRows([car],[],[trip],q)[0].available,true,'nonoverlapping trip does not block the day');
+assert.equal(carRows([car],[],[{...trip,endDateTime:'2026-12-12T11:00'}],q)[0].available,false);
+assert.equal(carRows([car],[],[{...trip,endDateTime:''}],q)[0].available,false);
+function database(){const db=new DB();db.rows.set('vehicles/a60',car);db.rows.set('leadBotAudit/content-settings-v1',{active:DEFAULT_CONFIG});return db;}
+let db=database();const settings={mode:'review',revision:0,from:'2026-12-03',to:'2027-12-03',maxNights:30,maxOptions:6,icalMaxHours:4,origin:'https://alohandote-guias.vercel.app',phone:'584248639102',approved:['a60'],quotePrompt:'Si necesitas una cotización, indícanos fecha y hora de recepción y devolución.'};
+await availabilityAdmin(db,{action:'availabilitySave',service:'car',settings},'admin');assert.equal((await readAvailabilitySettings(db,'car')).mode,'review');assert.equal((await readAvailabilitySettings(db)).mode,'off','car policy does not enable lodging');
+await assert.rejects(availabilityAdmin(db,{action:'availabilitySave',service:'car',settings:{...settings,revision:1,to:'2028-01-01'}},'admin'),/un año/);
+const session={...freshSession(),serviceKey:'car',data:timing};let result=await resolveCarAvailability(db,{session,sid:'sid',eventId:'1',now});assert.equal(result.mode,'human');assert.equal(result.proposal.currency,'EUR');assert.ok(!result.messages[0].text.includes('catalogo='));
+const policy=db.rows.get('leadBotAudit/car-availability-settings-v1');policy.mode='auto';
+result=await resolveCarAvailability(db,{session,sid:'sid',eventId:'2',now});assert.equal(result.mode,'bot');assert.equal(result.proposal.items[0].finalPrice,130);assert.ok(result.messages[0].text.includes('incluido el lavado'));const catalog=[...db.rows].find(([key,v])=>key.startsWith('publicAvailabilityCatalogs/')&&v.source==='bot189-car')[1];assert.equal(catalog.assetType,'cars');assert.equal(catalog.currency,'EUR');assert.deepEqual(catalog.botTiming,{deliveryTime:'10:00',returnTime:'10:00'});assert.ok(!JSON.stringify(catalog).includes('PRIVATE'));
+let r=stepSession(freshSession(),{type:'text',text:'1'},{content:DEFAULT_CONFIG,carAvailabilityMode:'auto',now:date});assert.equal(r.session.stage,'car_quote');assert.ok(r.messages.some(m=>m.type==='image'));assert.ok(r.messages.some(m=>m.text?.includes('cotizaciones')));
+r=stepSession(r.session,{type:'text',text:'retiro 12/12/2026 10 am y devolución 14/12/2026 10 am'},{content:DEFAULT_CONFIG,carAvailabilityMode:'auto',now:date});assert.equal(r.session.stage,'availability_confirm');assert.ok(r.reply.includes('*Recepción:*'));
+assert.equal(stepSession(r.session,{type:'text',text:'No'},{content:DEFAULT_CONFIG,carAvailabilityMode:'auto',now:date}).session.stage,'car_quote');
+r=stepSession(r.session,{type:'text',text:'Si'},{content:DEFAULT_CONFIG,carAvailabilityMode:'auto',now:date});assert.equal(r.availability,true);
+let sent=[],seq=0;
+async function receive(text){const message={id:'189-'+(++seq),phone:'56941350277',type:'text',text,at:now};const sid=await enqueue(db,message);await drain(db,sid,{content:DEFAULT_CONFIG,now:()=>now,env:{},send:async m=>{sent.push(m);return 'wamid';}});return sid;}
+await receive('1');await receive('12/12/2026 al 14/12/2026');await receive('10 am y 10 am');const sid=await receive('Si');assert.equal(db.rows.get('leadBotSessions/'+sid).stage,'options_sent');assert.ok(sent.at(-1).text.includes('catalogo='));const count=sent.length;await receive('Me interesa Dongfeng A60');assert.equal(sent.length,count,'silent human handoff retained');assert.equal(db.rows.get('leadBotSessions/'+sid).mode,'human');
+// Price changes invalidate authorization; stale jobs cannot keep quoting.
+db.rows.get('vehicles/a60').dailyRentalRate=70;result=await resolveCarAvailability(db,{session,sid:'sid',eventId:'3',now});assert.equal(result.mode,'human');
+console.log('PASS 189: six-month/year periods, car date/time intake, calendar-day difference price, EUR, reservations, maintenance/transfer protection, independent review/auto policy, catalog privacy, engine routing and silent handoff.');

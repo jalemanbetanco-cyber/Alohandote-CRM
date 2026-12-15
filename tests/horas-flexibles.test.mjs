@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseNaturalRequest as parse} from '../src/modules/leadBot/naturalDates.mjs';
+import {freshSession,stepSession} from '../src/modules/leadBot/flow.mjs';
+import {DEFAULT_CONFIG} from '../src/modules/leadBot/config.mjs';
+import {readFileSync} from 'node:fs';
+for(const [text,time] of Object.entries({'4pm':'16:00','4 P. M.':'16:00','4.30 pm':'16:30','cuatro y media pm':'16:30','a las cuatro de la tarde':'16:00','16:00':'16:00','04:00':'04:00','4 de la madrugada':'04:00','12 am':'00:00','12 pm':'12:00','a las dos pm':'14:00'}))test(text,()=>assert.equal(parse(text).data.deliveryTime,time));
+test('misma hora',()=>assert.equal(parse('a la misma hora',{previous:{deliveryTime:'16:00'}}).data.returnTime,'16:00'));
+test('dos horas expresas',()=>assert.equal(parse('4pm y devuelvo 4am').data.returnTime,'04:00'));
+test('aclaración por WhatsApp',()=>{
+ const send=(s,text)=>stepSession(s,{type:'text',text},{content:DEFAULT_CONFIG,now:new Date('2026-12-14T15:00Z'),carAvailabilityMode:'auto'});
+ const a=send(freshSession(),'Quiero alquilar un carro del 15 al 20 de diciembre');
+ const b=send(a.session,'4 pm y a las 4:00');
+ assert.ok(!b.availability);assert.equal(b.session.carPartial.ambiguousTime,'returnTime');
+ const d=send(b.session,'P. M.');
+ assert.ok(d.availability);assert.deepEqual([d.session.data.deliveryTime,d.session.data.returnTime],['16:00','16:00']);
+});
+test('dos ambiguas',()=>assert.match(parse('4:00 y 5:00').error,/ambas horas/));
+test('misma hora al mediodía',()=>assert.equal(parse('a la misma hora',{previous:{deliveryTime:'12:00'}}).data.returnTime,'12:00'));
+test('fecha completa',()=>assert.equal(parse('15/12/2026 4 pm al 20/12/2026 4:00').data.ambiguousTime,'returnTime'));
+test('moneda inicial',()=>assert.ok(readFileSync(new URL('../src/modules/catalog/AvailabilityCatalog.jsx',import.meta.url),'utf8').includes("useState(cars?'EUR':'USD')")));

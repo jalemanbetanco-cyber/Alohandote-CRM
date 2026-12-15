@@ -12,6 +12,12 @@ import {adminServices,requireAdmin,botConfiguration} from '../lib/lead-bot/admin
 import {freshSession} from '../src/modules/leadBot/flow.mjs';
 import {drain} from '../lib/lead-bot/engine.mjs';
 const response=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
+const learningPilot=()=>Boolean(String(process.env.BOT_LEARNING_TEST_PHONES||'').trim());
+async function generateOptimization(db){
+ const {syncOptimization}=await import('../lib/lead-bot/optimization.mjs');
+ return syncOptimization(db,{pilot:learningPilot()});
+}
+
 async function handler(request){
  try{
   // Vercel sends a separate server secret for the scheduled GET; never return CRM data to it.
@@ -19,6 +25,9 @@ async function handler(request){
    if(!supervisorEnabled(process.env))return response({status:'disabled'});
    const db=adminServices().db,result=await runSupervisor(db);
    if(result.date&&['complete','already-registered'].includes(result.status))try{await syncTraining(db,{date:result.date});}catch{console.warn('[lead-bot-training] sync-failed');}
+   if(result.date&&['complete','already-registered'].includes(result.status)&&learningEnabled(process.env)){
+    try{await generateOptimization(db);}catch{console.warn('[lead-bot-optimization] sync-failed');}
+   }
    return response(result);
   }
   const services=adminServices();const uid=await requireAdmin(request,services),db=services.db;
@@ -37,6 +46,44 @@ async function handler(request){
   if(request.method!=='POST')return response({error:'Método no permitido.'},405);
   if(Number(request.headers.get('content-length')||0)>200000)return response({error:'Contenido demasiado grande.'},413);
   const raw=await request.text();if(raw.length>200000)return response({error:'Contenido demasiado grande.'},413);const body=JSON.parse(raw);
+  if(['opportunityList','opportunityImport','opportunityAvailability','opportunityContact','opportunityUpdate'].includes(body.action)){
+   try{
+    const {listOpportunities,importOpportunities,readOpportunity,opportunityContact,updateOpportunity}=await import('../lib/lead-bot/opportunities.mjs');
+    if(body.action==='opportunityList')return response(await listOpportunities(db,body.status));
+    if(body.action==='opportunityImport')return response({imported:await importOpportunities(db)});
+    if(body.action==='opportunityContact')return response(await opportunityContact(db,body.id));
+    if(body.action==='opportunityUpdate')return response({item:await updateOpportunity(db,body,uid)});
+    const item=await readOpportunity(db,body.id);
+    const {checkOpportunityAvailability}=await import('../lib/lead-bot/opportunityAvailability.mjs');
+    return response({availability:await checkOpportunityAvailability(db,item)});
+   }catch(error){
+    const messages={
+     'opportunity-invalid':'Revisa la solicitud y el estado seleccionado.',
+     'opportunity-missing':'La oportunidad ya no está disponible.',
+     'opportunity-conflict':'Otro operador actualizó el caso. Vuelve a cargar la bandeja.',
+     'opportunity-contact':'El lead no tiene un número de contacto válido.',
+     'opportunity-reservation':'Verifica el ID de la reserva en el CRM, su estado, las fechas y el teléfono del cliente.',
+     'opportunity-reservation-used':'Esa reserva ya está vinculada a otra oportunidad.',
+     'opportunity-reopen':'Vuelve el caso a pendiente antes de vincular otra reserva.',
+     'opportunity-policy':'Revisa el período autorizado y la configuración de disponibilidad del servicio.',
+     'opportunity-dates':'Ninguno de los períodos revisados está dentro del rango de búsqueda autorizado.',
+     'opportunity-load':'La cantidad de registros requiere revisar el calendario directamente.',
+    };
+    const status=error.message==='opportunity-conflict'?409:error.message==='opportunity-missing'?404:messages[error.message]?400:503;
+    return response({error:messages[error.message]||'No se pudo consultar o guardar la oportunidad.'},status);
+   }
+  }
+  if(body.action==='commercialForecast'){
+   const {commercialForecast}=await import('../lib/lead-bot/commercialForecast.mjs');
+   const now=Date.now();
+   const quality=await readCatalogQuality(db,now-86_400_000,28);
+   return response({forecast:commercialForecast(quality,now)});
+  }
+  if(body.action==='optimizationGenerate'){
+   if(!learningEnabled(process.env))return response({error:'Activa la memoria de aprendizaje para generar propuestas.'},409);
+   const optimization=await generateOptimization(db);
+   return response({optimization,training:await readTraining(db)});
+  }
   if(body.action==='knowledgeEvaluate'){
    if(!learningEnabled(process.env))return response({error:'Memoria de aprendizaje desactivada.'},409);
    const {readKnowledgeEvaluation}=await import('../lib/lead-bot/knowledgeEvaluation.mjs');

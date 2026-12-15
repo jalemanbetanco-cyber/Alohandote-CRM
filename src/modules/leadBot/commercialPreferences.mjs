@@ -44,7 +44,17 @@ export function carMissingMessage(data={},preference=''){
  return prefix+'Para completar tu consulta, indícame '+(missing.length===1?missing[0]:missing.slice(0,-1).join(', ')+' y '+missing.at(-1))+'.';
 }
 export const preferenceText=norm;
-const knownModels=/\b(?:dongfeng\s+(?:a\s*60|s\s*30)|saipa\s+quick|chery\s+arauca|a\s*60|s\s*30|quick|arauca)\b/;
+const knownModels=/\b(?:dongfeng\s+(?:a\s*60|s\s*30)|saipa(?:\s+quick)?|chery\s+arauca|a\s*60|s\s*30|quick|arauca)\b/;
+// A model name is a search preference, not evidence of stock or a selected asset.
+export function vehicleModelEnquiry(event){
+ if(!['text','button','interactive'].includes(event?.type||'text'))return '';
+ const n=norm(event?.text||event?.body);
+ if(!knownModels.test(n)||/\b(?:apartamento|alojamiento|airbnb|apto|mi reserva|mi contrato|mi carro|mi auto|mi vehiculo|ya reserve|(?:ya )?pague|transferi|pago|abono|deposito|comprobante|garantia|no sirve|no funciona|no arranca|averia|falla|accidente|emergencia|reclamo|reembolso|cancelar|grua|asesor|humano|descuento|no quiero|no necesito|no me interesa|ya no|como funciona|que significa)\b/.test(n))return '';
+ if(/\b(?:hoy|manana|fin de semana|(?:para|desde|del|el) \d{1,2}(?: \d{1,2}| de [a-z]+| al \d{1,2}))\b/.test(n))return 'dated';
+ if(/\b(?:disponibles?|disponibilidad|tienes|tienen|tendras|hay|puedo alquilar|puedo rentar|cotizar)\b/.test(n))return 'availability';
+ if(/^(?:(?:y|o|mejor) )?(?:(?:el|la|un|una) )?(?:dongfeng )?(?:s\s*30|a\s*60|saipa(?: quick)?|quick|(?:chery )?arauca) (?:sirve|me sirve|puede ser|aplica)(?: por favor)?$/.test(n))return 'candidate';
+ return '';
+}
 export function modelPreference(input,prior='',aiModel=null){
  const n=norm(input);
  if(/\b(?:cualquier modelo|cualquier carro|cualquier vehiculo|no importa el modelo|me da igual el modelo)\b/.test(n))return '';

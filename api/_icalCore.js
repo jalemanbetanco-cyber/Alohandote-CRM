@@ -10,10 +10,9 @@ const VITE_FIREBASE_PROJECT_ID = String(process.env.VITE_FIREBASE_PROJECT_ID || 
 const PROJECT_ID = ENV_FIREBASE_PROJECT_ID || (VITE_FIREBASE_PROJECT_ID === 'alohandote-produccion' ? VITE_FIREBASE_PROJECT_ID : 'alohandote-produccion')
 const API_KEY = process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || ''
 
-// V223.5.9: caché de exportación para evitar lecturas repetidas cuando Airbnb/Estei
-// consultan el mismo feed varias veces en pocos minutos.
-const ICAL_CACHE_TTL_MS = 30 * 60 * 1000
-const icalBodyCache = new Map()
+// V223.5.70.26: el calendario es información operativa mutable.
+// No se conserva una copia en memoria: una alta, modificación o eliminación
+// debe verse en la siguiente lectura pública de Airbnb/Estei.
 
 export function addDaysToIsoDate(value, days = 1) {
   if (!value) return ''
@@ -234,21 +233,21 @@ export async function sendLodgingIcal(req, res, rawAccommodationId) {
       res.status(400).send('Missing accommodationId')
       return
     }
-    const cached = icalBodyCache.get(accommodationId)
-    let body = ''
-    if (cached && cached.expiresAt > Date.now()) {
-      body = cached.body
-    } else {
-      body = await buildLodgingIcalBody(accommodationId)
-      icalBodyCache.set(accommodationId, { body, expiresAt: Date.now() + ICAL_CACHE_TTL_MS })
-    }
+    const body = await buildLodgingIcalBody(accommodationId)
     setSecurityHeaders(res, { calendar: true })
     // V187: headers estrictos para importadores externos.
     res.setHeader('X-Alohandote-Ical-Project', PROJECT_ID)
     res.setHeader('Content-Type', 'text/calendar; charset=utf-8')
     res.setHeader('Content-Disposition', `attachment; filename="alohandote-${accommodationId}.ics"`)
     res.setHeader('Access-Control-Allow-Origin', '*')
-    res.setHeader('Cache-Control', 'public, max-age=1800, s-maxage=1800, stale-while-revalidate=300')
+    // No permitir que Vercel, el navegador o un proxy sirvan una versión
+    // anterior después de cambiar las fechas o eliminar una reserva.
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0, s-maxage=0')
+    res.setHeader('CDN-Cache-Control', 'no-store')
+    res.setHeader('Vercel-CDN-Cache-Control', 'no-store')
+    res.setHeader('Pragma', 'no-cache')
+    res.setHeader('Expires', '0')
+    res.setHeader('X-Alohandote-Ical-Generated-At', new Date().toISOString())
     res.setHeader('X-Robots-Tag', 'noindex')
     if (req.method === 'HEAD') {
       res.status(200).end()

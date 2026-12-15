@@ -26,6 +26,125 @@ function CatalogQuality({quality}){
  {daily.length>0&&<details><summary>Desglose diario de catálogos y errores</summary><ul>{daily.map(r=><li key={r.date}>{r.date} · Renta Car: {r.car.catalogSent} enviados / {r.car.deliveryFailed+r.car.technicalError} errores · Alojamientos: {r.lodging.catalogSent} enviados / {r.lodging.deliveryFailed+r.lodging.technicalError} errores</li>)}</ul></details>}
  </section>;
 }
+function OpportunityPanel({call}){
+ const labels={pending:'Pendiente',offered:'Alternativa ofrecida',booked:'Reserva confirmada',closed:'Cerrado'};
+ const [filter,setFilter]=useState('pending');
+ const [list,setList]=useState(null);
+ const [selected,setSelected]=useState(null);
+ const [status,setStatus]=useState('pending');
+ const [reservation,setReservation]=useState('');
+ const [availability,setAvailability]=useState(null);
+ const [contact,setContact]=useState(null);
+ const [busy,setBusy]=useState(false);
+ const [notice,setNotice]=useState('');
+ const [error,setError]=useState('');
+ const load=async key=>{setList(await call({action:'opportunityList',status:key}));setFilter(key);};
+ const run=async task=>{
+  setBusy(true);setError('');setNotice('');
+  try{await task();}catch(err){setError(err.message||'No se pudo completar la acción.');}
+  finally{setBusy(false);}
+ };
+ const clear=()=>{setSelected(null);setAvailability(null);setContact(null);};
+ const pick=row=>{
+  setSelected(row);setStatus(row.status);setReservation(row.reservationId||'');
+  setAvailability(null);setContact(null);setError('');setNotice('');
+ };
+ const checkedAt=at=>new Date(at).toLocaleString('es-VE',{timeZone:'America/Caracas'});
+ const dateRange=r=>r.startDate+(r.deliveryTime?' '+r.deliveryTime:'')+' al '+r.endDate+(r.returnTime?' '+r.returnTime:'');
+ async function save(){
+  const result=await call({action:'opportunityUpdate',id:selected.id,revision:selected.revision,status,reservationId:reservation.trim()});
+  pick(result.item);
+  setNotice('Desenlace registrado.');
+  await load(status);
+ }
+ return <section className="lb-info-box" aria-label="Seguimiento de oportunidades comerciales">
+  <h3>Seguimiento de oportunidades comerciales · Fase 19</h3>
+  <div className="lb-actions">
+   <button type="button" disabled={busy} onClick={()=>run(async()=>{clear();await load(filter);})}>Cargar oportunidades</button>
+   <button type="button" disabled={busy} onClick={()=>run(async()=>{
+    const {imported}=await call({action:'opportunityImport'});
+    clear();await load('pending');
+    setNotice(imported.added+' casos importados de '+imported.matched+' elegibles en leads recientes.'+(imported.limited?' La consulta alcanzó su límite.':''));
+   })}>Importar búsquedas previas</button>
+  </div>
+  {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
+  {list&&<>
+   <p>{list.total} casos en la muestra reciente · {list.counts.booked} con reserva vinculada.{list.limited?' Vista limitada a los registros disponibles en la muestra.':''}</p>
+   <div className="lb-tabs">{Object.keys(labels).map(key=><button type="button" key={key} aria-pressed={filter===key} disabled={busy} onClick={()=>run(async()=>{clear();await load(key);})}>{labels[key]} ({list.counts[key]})</button>)}</div>
+   {!list.items.length&&<p>Sin casos en este estado.</p>}
+   {list.items.map(row=><article className="lb-session" key={row.id}>
+    <strong>{row.service==='car'?'Renta Car':'Alojamientos'} · {dateRange(row.request)}</strong>
+    <p>{row.request.people} {row.service==='car'?'pasajeros':'huéspedes'} · búsqueda del {checkedAt(row.checkedAt)}{row.historical?' · importada':''}</p>
+    <button type="button" disabled={busy} onClick={()=>pick(row)}>Revisar oportunidad</button>
+   </article>)}
+  </>}
+  {selected&&<article className="lb-info-box">
+   <h4>{selected.service==='car'?'Renta Car':'Alojamientos'} · {dateRange(selected.request)}</h4>
+   <p>Lead {selected.leadId}</p>
+   {selected.historical&&<p>El historial puede tener preferencias incompletas. Revísalas en la conversación antes de ofrecer una opción.</p>}
+   <div className="lb-actions">
+    <button type="button" disabled={busy} onClick={()=>run(async()=>{setAvailability(null);setAvailability((await call({action:'opportunityAvailability',id:selected.id})).availability);})}>Consultar alternativas</button>
+    <button type="button" disabled={busy} onClick={()=>run(async()=>setContact(await call({action:'opportunityContact',id:selected.id})))}>Preparar contacto</button>
+    {contact&&<a href={'https://wa.me/'+contact.number} target="_blank" rel="noreferrer">Abrir conversación en WhatsApp</a>}
+   </div>
+   {availability&&<div aria-live="polite">
+    <p>Calendario consultado el {checkedAt(availability.checkedAt)} · {availability.checkedPeriods.length} períodos revisados. Confirma disponibilidad antes de ofrecer o reservar.</p>
+    {!availability.options.length&&<p>Sin opciones verificadas para estos períodos y requisitos.</p>}
+    {availability.options.length>0&&<ul>{availability.options.map(option=><li key={option.assetId+':'+option.startDate}>
+     {option.name} · {dateRange(option)}{option.estimatedTotal===null?' · Tarifa por confirmar':' · estimado '+new Intl.NumberFormat('es-VE',{style:'currency',currency:option.currency}).format(option.estimatedTotal)}
+    </li>)}</ul>}
+   </div>}
+   <label>Desenlace<select value={status} onChange={e=>setStatus(e.target.value)} disabled={busy}>{Object.entries(labels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
+   {status==='booked'&&<label>ID de la reserva creada en el CRM<input value={reservation} onChange={e=>setReservation(e.target.value)} maxLength={150} disabled={busy}/></label>}
+   <button type="button" disabled={busy||status==='booked'&&!reservation.trim()} onClick={()=>run(save)}>Guardar desenlace</button>
+   {!!selected.history.length&&<details><summary>Historial de estados</summary>
+    <ul>{selected.history.map((event,index)=><li key={index}>{checkedAt(event.at)} · {labels[event.status]}</li>)}</ul>
+   </details>}
+  </article>}
+ </section>;
+}
+function CommercialForecastPanel({call}){
+ const [report,setReport]=useState(null);
+ const [status,setStatus]=useState('idle');
+ const [error,setError]=useState('');
+ const load=async()=>{
+  setStatus('loading');setError('');
+  try{
+   const result=await call({action:'commercialForecast'});
+   setReport(result.forecast);setStatus('ready');
+  }catch(e){
+   setError(e.message||'No se pudo calcular la proyección comercial.');
+   setStatus('error');
+  }
+ };
+ const dateLabel=date=>new Intl.DateTimeFormat('es-VE',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(date+'T00:00:00Z'));
+ const trendLabels={up:'Aumento',down:'Descenso',stable:'Variación menor al 25 %',insufficient:'Muestra insuficiente'};
+ const alertText={
+  technical:a=>a.count+' errores técnicos o de entrega. Revisar los registros de búsqueda y envío.',
+  'no-options':a=>a.count+' de '+a.sample+' búsquedas quedaron sin opciones. Contrastar fechas y horas con la disponibilidad del CRM.',
+  review:a=>a.count+' búsquedas derivadas a revisión. Revisar las conversaciones pendientes.',
+  growing:a=>'Las búsquedas evaluadas aumentaron '+a.percent+' %. Revisar capacidad y disponibilidad para la próxima semana.',
+ };
+ return <section className="lb-info-box" aria-label="Inteligencia comercial predictiva">
+  <h3>Inteligencia comercial predictiva · Fase 18</h3>
+  <button type="button" onClick={load} disabled={status==='loading'}>{status==='loading'?'Calculando…':'Calcular proyección comercial'}</button>
+  {error&&<p role="alert">{error}</p>}
+  {report&&<div aria-live="polite">
+   <p>Historial {report.historyFrom} al {report.historyTo} · Días cerrados de Venezuela.</p>
+   <p>Compara {report.currentFrom} al {report.historyTo} con {report.previousFrom} al {report.previousTo}. Las búsquedas evaluadas incluyen las que terminaron con catálogo aceptado o sin opciones.</p>
+   {Object.entries(report.services).map(([key,service])=><article className="lb-session" key={key}>
+    <h4>{key==='car'?'Renta Car':'Alojamientos'}</h4>
+    <p>Búsquedas evaluadas: {service.current.assessed} frente a {service.previous.assessed} en el período anterior · {service.current.assessedDays}/7 y {service.previous.assessedDays}/7 días con búsquedas · {trendLabels[service.trend.direction]}{service.trend.percent!==null?' ('+(service.trend.percent>0?'+':'')+service.trend.percent+' %)':''}.</p>
+    <p>Sin opciones: {service.current.noOptions} de {service.current.assessed}{service.current.noOptionRate!==null?' ('+service.current.noOptionRate+' %)':''}.</p>
+    {service.alerts.length>0&&<ul>{service.alerts.map(alert=><li key={alert.kind}>{alertText[alert.kind](alert)}</li>)}</ul>}
+    <details open><summary>Proyección para los próximos siete días</summary>
+     <ul>{service.forecast.map(day=><li key={day.date}><strong>{dateLabel(day.date)}</strong> · {day.estimate===null?'Muestra insuficiente':day.estimate+' búsquedas estimadas · rango observado '+day.low+'–'+day.high} · {day.sampledDays}/{day.possibleDays} días comparables con búsquedas evaluadas.</li>)}</ul>
+    </details>
+   </article>)}
+   <p>La estimación usa la mediana de días equivalentes con actividad. La fecha corresponde al día en que se hace la búsqueda. Las fechas de alquiler, las reservas y los ingresos se consultan en el CRM.</p>
+  </div>}
+ </section>;
+}
 function ImprovementPanel({plan,call}){
  const [analysis,setAnalysis]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const current=analysis||plan;
@@ -69,11 +188,12 @@ function SupervisorPanel({history,enabled,call}){
  <h4>Histórico · últimos 14 informes</h4>{!rows.length&&<p>Sin informes registrados.</p>}
  {rows.map(r=><details key={r.date}><summary>{r.date} · {r.status==='complete'?r.events+' eventos':'Pendiente de finalizar'}</summary>{r.status==='complete'?renderReport(r):<p>El análisis quedó incompleto; no se vuelve a cobrar IA automáticamente.</p>}</details>)}</section>;
 }
-function TrainingPanel({initial,call}){
+function TrainingPanel({initial,call,learningEnabled,published}){
  const [data,setData]=useState(initial),[filter,setFilter]=useState('pending'),[editing,setEditing]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
  const labels={pending:'Pendientes',approved:'Aprobadas',rejected:'Rechazadas'},serviceLabels={car:'Renta Car',lodging:'Alojamientos',unknown:'Por definir'};
  const update=(k,v)=>setEditing(p=>({...p,[k]:v}));
- const request=async(body)=>{setBusy(true);setNotice('');try{const d=await call(body);setData(d.training);if(body.action==='trainingSync')setNotice(d.sync.added+' propuestas nuevas · '+d.sync.existing+' ya registradas.');else{setEditing(null);setNotice('Cambio registrado. No se ha publicado al bot.');}}catch(e){setNotice(e.message||'No se pudo completar la acción.');}finally{setBusy(false);}};
+ const [optimization,setOptimization]=useState(null);
+ const request=async(body)=>{setBusy(true);setNotice('');try{const d=await call(body);setData(d.training);if(body.action==='optimizationGenerate'){setOptimization(d.optimization);setFilter('pending');}else if(body.action==='trainingSync')setNotice(d.sync.added+' propuestas nuevas · '+d.sync.existing+' ya registradas.');else{setEditing(null);setNotice('Cambio registrado. No se ha publicado al bot.');}}catch(e){setNotice(e.message||'No se pudo completar la acción.');}finally{setBusy(false);}};
  const open=x=>setEditing({...x,note:'',verified:false});
  const create=()=>setEditing({id:'',type:'knowledge',service:'unknown',title:'',draft:'',scope:'unspecified',asset:'',note:'',verified:false});
  const submit=decision=>{if(!editing)return;const e=editing;if(!e.id)return request({action:'trainingCreate',type:e.type,service:e.service,title:e.title,draft:e.draft});
@@ -83,6 +203,13 @@ function TrainingPanel({initial,call}){
  <p>Propuestas de conocimiento y QA. Aprobar significa validar para revisión futura; no activa respuestas ni modifica el CRM comercial.</p>
  {data===null&&<p role="alert">No fue posible cargar la bandeja. Intenta importar los informes.</p>}
  <div className="lb-actions"><button type="button" disabled={busy||!!editing} onClick={()=>request({action:'trainingSync'})}>Importar informes del supervisor</button><button type="button" disabled={busy||!!editing} onClick={create}>Nueva propuesta manual</button></div>
+ <section className="lb-info-box" aria-label="Autooptimización supervisada">
+ <h4>Autooptimización supervisada · Fase 17</h4>
+ <p>El supervisor diario propone pruebas para conocimientos publicados a partir de señales de los últimos siete días. Cada propuesta necesita evidencia en tres conversaciones-día como mínimo y entra a esta bandeja para revisión.</p>
+ <button type="button" disabled={!learningEnabled||busy||!!editing} onClick={()=>request({action:'optimizationGenerate'})}>Generar propuestas de mejora</button>
+ {!learningEnabled&&<p>La memoria de aprendizaje está desactivada.</p>}
+ {optimization&&<p role="status">{optimization.added} nuevas · {optimization.existing} ya registradas · {optimization.sampleSize} eventos analizados{optimization.pilot?' · muestra del piloto':''}{optimization.truncated?' · muestra limitada':''}. {!optimization.eligible?'Sin señales que alcancen el mínimo de evidencia.':''}{optimization.stale?' Algunas publicaciones cambiaron y requieren una nueva evaluación.':''}</p>}
+ </section>
  {notice&&<p role="status">{notice}</p>}
  <div className="lb-tabs">{Object.keys(labels).map(k=><button type="button" key={k} disabled={busy||!!editing} aria-pressed={filter===k} onClick={()=>setFilter(k)}>{labels[k]} ({data?.counts?.[k]||0})</button>)}</div>
  <p>Muestra de hasta {data?.limit||100} propuestas recientes.</p>
@@ -98,7 +225,8 @@ function TrainingPanel({initial,call}){
  <div className="lb-actions">{!editing.id?<button type="button" disabled={busy||!editing.title.trim()} onClick={()=>submit('save')}>Crear pendiente</button>:editing.status==='pending'?<><button type="button" disabled={busy} onClick={()=>submit('save')}>Guardar borrador</button><button type="button" disabled={busy||!editing.verified||!editing.draft.trim()} onClick={()=>submit('approve')}>Aprobar para revisión futura</button><button type="button" disabled={busy||!editing.note.trim()} onClick={()=>submit('reject')}>Rechazar</button></>:<button type="button" disabled={busy} onClick={()=>submit('reopen')}>Reabrir revisión</button>}<button type="button" disabled={busy} onClick={()=>setEditing(null)}>Cerrar</button></div>
  </div>}
  {!items.length&&<p>No hay propuestas en este estado.</p>}
- {items.map(x=><article className="lb-session" key={x.id}><strong>{x.title}</strong><p>{x.type==='qa'?'Prueba QA':'Conocimiento'} · {serviceLabels[x.service]||'Por definir'} · {x.source?.date||'Manual'} · {labels[x.status]}</p>
+ {items.map(x=><article className="lb-session" key={x.id}><strong>{x.title}</strong><p>{x.type==='qa'?'Prueba QA':'Conocimiento'} · {serviceLabels[x.service]||'Por definir'} · {x.source?.kind==='optimization'?'Fase 17 · '+x.source.date:x.source?.date||'Manual'} · {labels[x.status]}</p>
+ {x.source?.kind==='optimization'&&<p>{published?.entries?.find(item=>item.id===x.source.knowledgeId)?.title||'Publicación de conocimiento'} · Evidencia al generar la propuesta: {x.evidence.days} conversaciones-día con la señal · {x.evidence.useDays} con uso de la publicación · {x.evidence.uses} respuestas aceptadas · revisión {x.source.revision}{x.evidence.pilot?' · piloto':''}.</p>}
  {x.evidence?.conflict&&<p role="alert">Contradicción detectada: {x.evidence.yes} afirmativas / {x.evidence.no} negativas.</p>}
  {x.evidence?.truncated&&<p>Muestra parcial del informe.</p>}
  {x.scope==='asset'&&<p>Activo: {x.asset}</p>}{x.draft&&<p>{x.draft}</p>}
@@ -152,5 +280,5 @@ export function LeadBotPanel(){
  const refresh=async()=>{setBusy(true);setError('');try{setRemote(await call());}catch(e){setError(e.message);}finally{setBusy(false);}};
  const control=async(id,action)=>{if(action==='restart'&&!window.confirm('¿Iniciar una nueva solicitud? El siguiente mensaje del cliente activará el bot.'))return;setBusy(true);setError('');try{await call({sessionId:id,action});setRemote(await call());}catch(e){setError(e.message);}finally{setBusy(false);}};
  const reply=async row=>{const text=drafts[row.id]||'';if(!text.trim())return;const key=row.id+'|'+text;replyIds.current[key]||=crypto.randomUUID();setBusy(true);setError('');try{await call({action:'reply',sessionId:row.id,text,requestId:replyIds.current[key]});delete replyIds.current[key];setDrafts(prev=>({...prev,[row.id]:''}));setRemote(await call());}catch(e){setError(e.message);}finally{setBusy(false);}};
- return <section className="lb-panel"><button type="button" className="secondary" onClick={()=>setOpen(!open)} aria-expanded={open}>Asistente WhatsApp · Editor y conversaciones</button>{open&&<div className="lb-content"><div className="lb-tabs" aria-label="Gestión del asistente"><button type="button" aria-pressed={view==='editor'} onClick={()=>setView('editor')}>Configurar y probar</button><button type="button" aria-pressed={view==='conversations'} onClick={()=>setView('conversations')}>Conversaciones reales</button></div><div hidden={view!=='editor'}><BotEditor call={call} upload={upload}/><AvailabilitySettings call={call}/><AvailabilitySettings call={call} service="car"/></div><div hidden={view!=='conversations'}><AudienceSettings call={call}/><div className="lb-row-heading"><h3>Conversaciones reales</h3><button type="button" disabled={busy} onClick={refresh}>{busy?'Actualizando…':'Actualizar conversaciones'}</button></div><p>Aquí gestionas los chats de WhatsApp. La prueba del borrador se encuentra en Configurar y probar.</p>{error&&<p role="alert" className="lb-error-box">{error}</p>}{remote&&<><CatalogQuality quality={remote.quality}/><LearningMemoryPanel memory={remote.learning} enabled={remote.learningEnabled}/><SupervisorPanel key={JSON.stringify(remote.supervisor)} history={remote.supervisor} enabled={remote.supervisorEnabled} call={call}/><TrainingPanel key={JSON.stringify(remote.training)} initial={remote.training} call={call}/><DynamicKnowledgePanel key={JSON.stringify(remote.published)} training={remote.training} published={remote.published} enabled={remote.dynamicEnabled} call={call}/><KnowledgeEvaluationPanel enabled={remote.learningEnabled} semanticEnabled={remote.semanticEnabled} semanticPilot={remote.semanticPilot} call={call}/><ImprovementPanel key={JSON.stringify(remote.improvement)} plan={remote.improvement} call={call}/><section className="lb-info-box"><h3>Seguimiento comercial · Conversaciones recientes</h3><p>De las {remote.sessions.length} conversaciones cargadas: {remote.sessions.filter(r=>r.data?.conversion?.status==='awaiting-name').length} esperan nombre · {remote.sessions.filter(r=>r.data?.conversion?.status==='quote-ready').length} listas para cotizar · {remote.sessions.filter(r=>['review','refresh-required'].includes(r.data?.conversion?.status)).length} requieren revisión.</p><p>Estados actuales de esta muestra, no reservas ni tasa histórica de conversión.</p></section><p>{remote.config.enabled?'Bot habilitado':'Bot desactivado'} · {remote.config.live?'Modo real':'Solo números de prueba'}</p>{remote.config.missing.length>0&&<p>Configuración pendiente: {remote.config.missing.join(', ')}</p>}{!remote.sessions.length&&<p>Todavía no hay conversaciones reales.</p>}{remote.sessions.map(row=><article className="lb-session" key={row.id}><strong>{row.name||'Contacto'} · +{row.phone}</strong><small>{row.mode==='human'?'Atención humana · Bot pausado':'Bot activo'}</small>{row.mode==='human'&&<p className="lb-info-box">El bot no responde automáticamente mientras el equipo tiene la conversación. Para iniciar otra prueba, pulsa Reactivar bot y después envía un Hola nuevo desde WhatsApp.</p>}{row.audienceReason&&<p>{row.audienceReason}</p>}{row.supportContext?.status==='pending'&&<div className="lb-info-box"><strong>{row.supportContext.reason==='urgent'?'Asistencia urgente':'Asistencia posventa / gestión humana'}</strong><p>{({payment:'Consulta de pago',operations:'Coordinación operativa',attachment:'Archivo por revisar',greeting:'Saludo con gestión previa',context:'Continuidad de gestión',acknowledgment:'Confirmación del cliente',urgent:'Incidencia urgente'})[row.supportContext.reason]||'Atención pendiente'}</p>{row.supportContext.reservationStates?.length>0&&<p>Reservas relacionadas: {row.supportContext.reservationStates.map(x=>({'car:active':'Vehículo en servicio','car:upcoming':'Vehículo próximo','car:recent':'Vehículo reciente','car:pending':'Vehículo pendiente','lodging:active':'Estadía activa','lodging:upcoming':'Estadía próxima','lodging:recent':'Estadía reciente','lodging:pending':'Estadía pendiente'})[x]||x).join(' · ')}</p>}{row.supportContext.uncertain&&<p>Consulta CRM parcial; revisar manualmente.</p>}</div>}<pre>{requestSummary(row.data)}</pre>{row.data?.conversion&&<div className="lb-info-box"><strong>Continuidad comercial · Cotización</strong><p>{{'awaiting-name':'Esperando nombre del cliente',validating:'Revalidando disponibilidad','quote-ready':'Datos listos para cotizar · requiere confirmación humana',review:'Revisión humana necesaria','refresh-required':'Opción requiere actualización'}[row.data.conversion.status]||'En seguimiento'}</p>{row.data.conversion.status==='quote-ready'&&<><p>{row.data.conversion.name} · {row.data.conversion.assetName}</p><p>{row.data.conversion.price===null?'Tarifa por verificar':row.data.conversion.currency+' '+row.data.conversion.price}</p><p>No constituye una reserva ni un pago confirmado.</p></>}</div>}{row.data?.availabilityProposal&&<div className="lb-info-box"><strong>Propuesta de disponibilidad</strong><p>{row.data.availabilityProposal.status==='review'?'Solo revisión interna':row.data.availabilityProposal.status==='sent-options'?(Object.values(row.serviceCatalogs||{}).some(v=>v?.url&&v.url===row.data.availabilityProposal.url)?'Catálogo aceptado por WhatsApp':'Propuesta generada · envío no acreditado en esta conversación'):row.data.availabilityProposal.status==='no-options'?'Sin opciones para la búsqueda':'Requiere revisión'}</p>{row.data.availabilityProposal.url&&<a href={row.data.availabilityProposal.url} target="_blank" rel="noopener noreferrer">Abrir catálogo propuesto</a>}{row.data.availabilityProposal.items?.map(a=><p key={a.id}>{a.name}: {row.data.availabilityProposal.currency||'USD'} {a.finalPrice}</p>)}{row.data.availabilityProposal.excluded?.map((a,i)=><small key={i}>{a.name}: {a.reason}<br/></small>)}</div>}{Object.entries(row.serviceCatalogs||{}).filter(([k,v])=>['car','lodging'].includes(k)&&v?.expiresAt>Date.now()&&typeof v.url==='string'&&/^https:\/\//.test(v.url)).map(([k,v])=><p key={k}><a href={v.url} target="_blank" rel="noopener noreferrer">Último catálogo enviado · {k==='car'?'Renta Car':'Alojamientos'} ({v.count} opciones)</a></p>)}{row.lastMessage&&<p><strong>Último mensaje:</strong> {row.lastMessage}</p>}{row.pendingQuestion&&<p><strong>Consulta por revisar:</strong> {row.pendingQuestion}</p>}{row.lastAgentReply&&<p><strong>Última respuesta humana:</strong> {row.lastAgentReply}</p>}{row.lastError&&<p role="alert">{row.lastError}</p>}{row.mode==='human'&&<div><label htmlFor={'lb-reply-'+row.id}>Responder por el mismo número del bot</label><textarea id={'lb-reply-'+row.id} maxLength={1500} value={drafts[row.id]||''} onChange={e=>setDrafts(prev=>({...prev,[row.id]:e.target.value}))}/><button type="button" disabled={busy||!drafts[row.id]?.trim()} onClick={()=>reply(row)}>Enviar respuesta humana</button></div>}<div className="lb-actions"><a href={`https://wa.me/${row.phone.replace(/\D/g,'')}`} target="_blank" rel="noopener noreferrer">Abrir WhatsApp</a><button disabled={busy} type="button" onClick={()=>control(row.id,'pause')}>Tomar conversación</button><button disabled={busy} type="button" onClick={()=>control(row.id,'restart')}>Reactivar bot · Nueva solicitud</button><button disabled={busy} type="button" onClick={()=>control(row.id,'drain')}>Procesar pendientes</button></div></article>)}</>}</div></div>}</section>;
+ return <section className="lb-panel"><button type="button" className="secondary" onClick={()=>setOpen(!open)} aria-expanded={open}>Asistente WhatsApp · Editor y conversaciones</button>{open&&<div className="lb-content"><div className="lb-tabs" aria-label="Gestión del asistente"><button type="button" aria-pressed={view==='editor'} onClick={()=>setView('editor')}>Configurar y probar</button><button type="button" aria-pressed={view==='conversations'} onClick={()=>setView('conversations')}>Conversaciones reales</button></div><div hidden={view!=='editor'}><BotEditor call={call} upload={upload}/><AvailabilitySettings call={call}/><AvailabilitySettings call={call} service="car"/></div><div hidden={view!=='conversations'}><AudienceSettings call={call}/><div className="lb-row-heading"><h3>Conversaciones reales</h3><button type="button" disabled={busy} onClick={refresh}>{busy?'Actualizando…':'Actualizar conversaciones'}</button></div><p>Aquí gestionas los chats de WhatsApp. La prueba del borrador se encuentra en Configurar y probar.</p>{error&&<p role="alert" className="lb-error-box">{error}</p>}{remote&&<><CatalogQuality quality={remote.quality}/><CommercialForecastPanel call={call}/><OpportunityPanel call={call}/><LearningMemoryPanel memory={remote.learning} enabled={remote.learningEnabled}/><SupervisorPanel key={JSON.stringify(remote.supervisor)} history={remote.supervisor} enabled={remote.supervisorEnabled} call={call}/><TrainingPanel key={JSON.stringify(remote.training)} initial={remote.training} call={call} learningEnabled={remote.learningEnabled} published={remote.published}/><DynamicKnowledgePanel key={JSON.stringify(remote.published)} training={remote.training} published={remote.published} enabled={remote.dynamicEnabled} call={call}/><KnowledgeEvaluationPanel enabled={remote.learningEnabled} semanticEnabled={remote.semanticEnabled} semanticPilot={remote.semanticPilot} call={call}/><ImprovementPanel key={JSON.stringify(remote.improvement)} plan={remote.improvement} call={call}/><section className="lb-info-box"><h3>Seguimiento comercial · Conversaciones recientes</h3><p>De las {remote.sessions.length} conversaciones cargadas: {remote.sessions.filter(r=>r.data?.conversion?.status==='awaiting-name').length} esperan nombre · {remote.sessions.filter(r=>r.data?.conversion?.status==='quote-ready').length} listas para cotizar · {remote.sessions.filter(r=>['review','refresh-required'].includes(r.data?.conversion?.status)).length} requieren revisión.</p><p>Estados actuales de esta muestra, no reservas ni tasa histórica de conversión.</p></section><p>{remote.config.enabled?'Bot habilitado':'Bot desactivado'} · {remote.config.live?'Modo real':'Solo números de prueba'}</p>{remote.config.missing.length>0&&<p>Configuración pendiente: {remote.config.missing.join(', ')}</p>}{!remote.sessions.length&&<p>Todavía no hay conversaciones reales.</p>}{remote.sessions.map(row=><article className="lb-session" key={row.id}><strong>{row.name||'Contacto'} · +{row.phone}</strong><small>{row.mode==='human'?'Atención humana · Bot pausado':'Bot activo'}</small>{row.mode==='human'&&<p className="lb-info-box">El bot no responde automáticamente mientras el equipo tiene la conversación. Para iniciar otra prueba, pulsa Reactivar bot y después envía un Hola nuevo desde WhatsApp.</p>}{row.audienceReason&&<p>{row.audienceReason}</p>}{row.supportContext?.status==='pending'&&<div className="lb-info-box"><strong>{row.supportContext.reason==='urgent'?'Asistencia urgente':'Asistencia posventa / gestión humana'}</strong><p>{({payment:'Consulta de pago',operations:'Coordinación operativa',attachment:'Archivo por revisar',greeting:'Saludo con gestión previa',context:'Continuidad de gestión',acknowledgment:'Confirmación del cliente',urgent:'Incidencia urgente'})[row.supportContext.reason]||'Atención pendiente'}</p>{row.supportContext.reservationStates?.length>0&&<p>Reservas relacionadas: {row.supportContext.reservationStates.map(x=>({'car:active':'Vehículo en servicio','car:upcoming':'Vehículo próximo','car:recent':'Vehículo reciente','car:pending':'Vehículo pendiente','lodging:active':'Estadía activa','lodging:upcoming':'Estadía próxima','lodging:recent':'Estadía reciente','lodging:pending':'Estadía pendiente'})[x]||x).join(' · ')}</p>}{row.supportContext.uncertain&&<p>Consulta CRM parcial; revisar manualmente.</p>}</div>}<pre>{requestSummary(row.data)}</pre>{row.data?.conversion&&<div className="lb-info-box"><strong>Continuidad comercial · Cotización</strong><p>{{'awaiting-name':'Esperando nombre del cliente',validating:'Revalidando disponibilidad','quote-ready':'Datos listos para cotizar · requiere confirmación humana',review:'Revisión humana necesaria','refresh-required':'Opción requiere actualización'}[row.data.conversion.status]||'En seguimiento'}</p>{row.data.conversion.status==='quote-ready'&&<><p>{row.data.conversion.name} · {row.data.conversion.assetName}</p><p>{row.data.conversion.price===null?'Tarifa por verificar':row.data.conversion.currency+' '+row.data.conversion.price}</p><p>No constituye una reserva ni un pago confirmado.</p></>}</div>}{row.data?.availabilityProposal&&<div className="lb-info-box"><strong>Propuesta de disponibilidad</strong><p>{row.data.availabilityProposal.status==='review'?'Solo revisión interna':row.data.availabilityProposal.status==='sent-options'?(Object.values(row.serviceCatalogs||{}).some(v=>v?.url&&v.url===row.data.availabilityProposal.url)?'Catálogo aceptado por WhatsApp':'Propuesta generada · envío no acreditado en esta conversación'):row.data.availabilityProposal.status==='no-options'?'Sin opciones para la búsqueda':'Requiere revisión'}</p>{row.data.availabilityProposal.url&&<a href={row.data.availabilityProposal.url} target="_blank" rel="noopener noreferrer">Abrir catálogo propuesto</a>}{row.data.availabilityProposal.items?.map(a=><p key={a.id}>{a.name}: {row.data.availabilityProposal.currency||'USD'} {a.finalPrice}</p>)}{row.data.availabilityProposal.excluded?.map((a,i)=><small key={i}>{a.name}: {a.reason}<br/></small>)}</div>}{Object.entries(row.serviceCatalogs||{}).filter(([k,v])=>['car','lodging'].includes(k)&&v?.expiresAt>Date.now()&&typeof v.url==='string'&&/^https:\/\//.test(v.url)).map(([k,v])=><p key={k}><a href={v.url} target="_blank" rel="noopener noreferrer">Último catálogo enviado · {k==='car'?'Renta Car':'Alojamientos'} ({v.count} opciones)</a></p>)}{row.lastMessage&&<p><strong>Último mensaje:</strong> {row.lastMessage}</p>}{row.pendingQuestion&&<p><strong>Consulta por revisar:</strong> {row.pendingQuestion}</p>}{row.lastAgentReply&&<p><strong>Última respuesta humana:</strong> {row.lastAgentReply}</p>}{row.lastError&&<p role="alert">{row.lastError}</p>}{row.mode==='human'&&<div><label htmlFor={'lb-reply-'+row.id}>Responder por el mismo número del bot</label><textarea id={'lb-reply-'+row.id} maxLength={1500} value={drafts[row.id]||''} onChange={e=>setDrafts(prev=>({...prev,[row.id]:e.target.value}))}/><button type="button" disabled={busy||!drafts[row.id]?.trim()} onClick={()=>reply(row)}>Enviar respuesta humana</button></div>}<div className="lb-actions"><a href={`https://wa.me/${row.phone.replace(/\D/g,'')}`} target="_blank" rel="noopener noreferrer">Abrir WhatsApp</a><button disabled={busy} type="button" onClick={()=>control(row.id,'pause')}>Tomar conversación</button><button disabled={busy} type="button" onClick={()=>control(row.id,'restart')}>Reactivar bot · Nueva solicitud</button><button disabled={busy} type="button" onClick={()=>control(row.id,'drain')}>Procesar pendientes</button></div></article>)}</>}</div></div>}</section>;
 }

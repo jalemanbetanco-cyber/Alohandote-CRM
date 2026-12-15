@@ -124,7 +124,7 @@ function CatalogAssetEditor({asset,onSave,onClose,convertHeic,assetType}) {
 }
 export function AvailabilityCatalogBuilder({assets,query,onSaveAsset,canEditDetails=true,convertHeic,assetType='lodging'}) {
   const cars=assetType==='cars';
-  const [open,setOpen]=useState(false),[chosen,setChosen]=useState(()=>new Set(assets.slice(0,CATALOG_LIMIT).map(a=>String(a.id)))),[prices,setPrices]=useState({}),[overrides,setOverrides]=useState({}),[currency,setCurrency]=useState('USD'),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[published,setPublished]=useState(null),[preview,setPreview]=useState(false),[editing,setEditing]=useState(null);
+  const [open,setOpen]=useState(false),[chosen,setChosen]=useState(()=>new Set(assets.slice(0,CATALOG_LIMIT).map(a=>String(a.id)))),[prices,setPrices]=useState({}),[overrides,setOverrides]=useState({}),[currency,setCurrency]=useState(cars?'EUR':'USD'),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[published,setPublished]=useState(null),[preview,setPreview]=useState(false),[editing,setEditing]=useState(null);
   const lock=useRef(false),current=useRef({assets,query}),photoCache=useRef(new Map()),alive=useRef(true);current.current={assets,query};
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   const availableIds=assets.map(asset=>String(asset.id)).sort().join('|');

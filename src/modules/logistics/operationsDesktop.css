@@ -1,0 +1,34 @@
+/* Agenda web: ajustes aislados del móvil. */
+@media(min-width:1000px){
+ .app-shell:has(.module-ops-panel) .sidebar-live-profile,.app-shell:has(.module-ops-panel) .sidebar .legend{display:none!important}
+ .module-ops-panel{min-width:0;padding:24px!important}
+ .module-ops-panel .topbar{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:20px;padding:0 0 18px!important;background:transparent!important;border-bottom:1px solid #e8e5df;border-radius:0!important}
+ .module-ops-panel .topbar h2{font-size:26px;line-height:1.2;margin:4px 0 8px}
+ .module-ops-panel .vehicle-subtitle{font-size:13px;line-height:1.5;max-width:680px}
+ .module-ops-panel .module-ops-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
+ .module-ops-panel .history-list{min-height:0!important;height:auto!important;padding:18px!important;border:1px solid #e5e2db;border-radius:16px;background:#fff;box-shadow:none}
+ .module-ops-panel .history-list h3{font-size:16px;line-height:1.4;margin:0 0 14px;padding-bottom:12px;border-bottom:1px solid #ece9e3}
+ .module-ops-panel .history-row{display:grid!important;grid-template-columns:minmax(0,1fr) auto;align-items:center!important;gap:14px!important;padding:16px 0!important;border-bottom:1px solid #ece9e3;min-width:0}
+ .module-ops-panel .history-row:last-child{border-bottom:0;padding-bottom:0!important}
+ .module-ops-panel .history-row>div{min-width:0}
+ .module-ops-panel .history-row strong{font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+ .module-ops-panel .history-row span,.module-ops-panel .history-row small{font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+ .module-ops-panel .history-row .mini-action{width:auto!important;min-width:112px!important;max-width:150px;min-height:40px!important;height:auto!important;aspect-ratio:auto!important;border-radius:10px!important;padding:10px 14px!important;font-size:12px;line-height:1.3;white-space:normal;box-shadow:none;flex:none}
+ .module-ops-panel .history-row>div:last-child:not(:first-child){display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+ .module-ops-panel .lc-quick{font-size:12px;padding:5px 0;line-height:1.4}
+ .module-ops-panel .empty-state{min-height:0!important;padding:22px!important;font-size:14px}
+ .module-ops-panel .future-section{background:#fcfbf8}
+}
+.closure-toolbar{display:flex;justify-content:flex-end;margin:0 0 16px;gap:12px}
+.closure-toolbar button{border-radius:10px;padding:10px 14px;min-height:40px}
+.closure-history.modal{width:min(1000px,94vw);max-width:1000px;max-height:88dvh;overflow:auto}
+.closure-filters{display:flex;gap:14px;align-items:end;margin:18px 0;flex-wrap:wrap}
+.closure-filters label{flex:1;min-width:160px}.closure-filters input{width:100%}
+.closure-table-wrap{overflow-x:auto}.closure-table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}
+.closure-table th,.closure-table td{padding:12px;border-bottom:1px solid #e8e5df;vertical-align:top}.closure-table th{color:#666;font-size:11px;text-transform:uppercase;background:#faf9f6;white-space:nowrap}
+.closure-table td small{display:block;color:#676767;line-height:1.5;overflow-wrap:anywhere}.closure-table td strong{display:block;font-size:13px}.closure-history .audit-help{font-size:12px;color:#666;line-height:1.5}
+.reopen-task-panel{border:1px solid #d9c8a5;background:#fffaf0;border-radius:14px;padding:18px;margin:18px 0}
+.reopen-task-panel h4{margin:0 0 8px}.reopen-task-panel p{font-size:13px;line-height:1.5}.reopen-task-panel label{display:flex;flex-direction:column;gap:7px;margin:14px 0;font-size:13px;font-weight:bold}
+.reopen-task-panel textarea{width:100%;min-height:90px;padding:12px;border-radius:10px;border:1px solid #d8cdbb;font:inherit;resize:vertical}.reopen-task-panel .dg-actions{display:flex;gap:12px;justify-content:flex-end}
+.closure-table .reopening-note{color:#8b5e16;margin-top:8px}.closure-table td button{min-width:100px;min-height:38px;padding:9px 12px;border-radius:9px;white-space:nowrap}.closure-table button:disabled{opacity:.5;cursor:default}
+.module-ops-panel .reopened-previous{border:1px solid #e8ca92;background:#fffaf0;padding:18px;margin-bottom:20px;border-radius:16px}.reopened-previous>p{font-size:13px;color:#80642f}.reopened-previous .history-row{gap:12px}

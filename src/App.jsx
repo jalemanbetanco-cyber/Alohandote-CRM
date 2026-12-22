@@ -106,7 +106,7 @@ import {
   healthStatus,
 } from "./services/healthService.js";
 import { isNonBlockingShortMaintenance } from "./domain/maintenance.js";
-import {reconcile as reconcileAlohaIcal,retry as retryAlohaIcal} from "./domain/icalMirror.mjs";
+import {block as makePublicIcalBlock,reconcile as reconcileAlohaIcal,retry as retryAlohaIcal} from "./domain/icalMirror.mjs";
 import { requestedRentalInterval, vehicleSchedule } from "./modules/leadBot/rentalIntervals.mjs";
 import {
   cleanPrintCss,
@@ -642,6 +642,29 @@ function AssetReadNotice({store,kind,empty}){
   </div>;
 }
 
+function commitLodgingIcalChange(id, changes) {
+  const source = doc(db, "lodgingReservations", id);
+  const target = doc(db, "publicIcalBlocks", id);
+  return runTransaction(db, async tx => {
+    const current = (await tx.get(source)).data();
+    if (!current) throw Error("La reserva ya no existe. Actualiza el calendario.");
+    const published = (await tx.get(target)).data();
+    if (changes === null) {
+      tx.delete(source);
+      if (published) tx.delete(target);
+      return;
+    }
+    const merged = {...current, ...changes};
+    const next = makePublicIcalBlock(merged, {
+      released: isReservationReleasedFromCalendar, imported: isIcalImportedRecord,
+      status: normalizeStatus, short: isNonBlockingShortMaintenance
+    });
+    tx.set(source, changes, {merge:true});
+    if (next) tx.set(target, {...next, updatedAt:changes.updatedAt});
+    else if (published) tx.delete(target);
+  });
+}
+
 function useFirestoreOrLocalStorage(
   collectionName,
   initialValue,
@@ -773,7 +796,7 @@ function useFirestoreOrLocalStorage(
     return created;
   }
 
-  async function editItem(id, payload) {
+  async function editItem(id, payload, syncLodging = false) {
     if (isFirebaseReady && db) {
       const existing = items.find((item) => item.id === id);
       const now = new Date().toISOString();
@@ -789,6 +812,9 @@ function useFirestoreOrLocalStorage(
         payload.creationDate ||
         payload.createdAt ||
         originalCreatedAt;
+      if (syncLodging && collectionName === "lodgingReservations") {
+        return commitLodgingIcalChange(id, {...payload, createdAt:originalCreatedAt, creationDate:originalCreationDate, updatedAt:now, modifiedAt:now});
+      }
       return setDoc(
         doc(db, collectionName, id),
         {
@@ -828,7 +854,7 @@ function useFirestoreOrLocalStorage(
     localStorage.setItem(localKey, JSON.stringify(next));
   }
 
-  async function removeItem(id) {
+  async function removeItem(id, syncLodging = false) {
     const previous = items;
     const next = items.filter((item) => item.id !== id);
 
@@ -843,7 +869,8 @@ function useFirestoreOrLocalStorage(
 
     if (isFirebaseReady && db) {
       try {
-        await deleteDoc(doc(db, collectionName, id));
+        if (syncLodging && collectionName === "lodgingReservations") await commitLodgingIcalChange(id, null);
+        else await deleteDoc(doc(db, collectionName, id));
         return;
       } catch (err) {
         // Reponer únicamente si Firebase confirmó que la eliminación falló.
@@ -18337,7 +18364,7 @@ function AlohandoteCRM() {
     if (row.kind === "quote") await leadsStore.removeItem(row.source.id);
     else if (row.module === "lodging") {
       await cleanupLinkedReservationArtifacts(row.source, "Alojamientos");
-      await lodgingStore.removeItem(row.source.id);
+      await lodgingStore.removeItem(row.source.id, true);
       await refreshLodgingExport(row.source.accommodationId);
     } else {
       await cleanupLinkedReservationArtifacts(row.source, "Renta Car");
@@ -18678,7 +18705,7 @@ function AlohandoteCRM() {
       cleanup = { atomicMaintenanceDeletion: true };
     } else {
       cleanup = await cleanupLinkedReservationArtifacts(reservation, "Alojamientos");
-      await lodgingStore.removeItem(reservation.id);
+      await lodgingStore.removeItem(reservation.id, true);
     }
     deletionConfirmed = true;
     const publicIcalSyncFailed = !accommodationId || !isFirebaseReady || !db ||
@@ -18879,7 +18906,7 @@ ${noteLine}`.trim(),
         },
       );
     } else {
-      await lodgingStore.editItem(editingRefund.reservation.id, payload);
+      await lodgingStore.editItem(editingRefund.reservation.id, payload, true);
       await refreshLodgingExport(editingRefund.reservation.accommodationId);
       await logAudit(
         "refund_registered",
@@ -19661,7 +19688,7 @@ ${noteLine}`.trim(),
       maintenanceSaved = true;
       setEditingLodging((draft) => ({ ...draft, id: savedId, __docId: savedId }));
     } else if (editingLodging.id)
-      await lodgingStore.editItem(editingLodging.id, payload);
+      await lodgingStore.editItem(editingLodging.id, payload, true);
     else {
       const created = await lodgingStore.createItem(payload);
       savedId = created?.id || "";
@@ -26148,6 +26175,7 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
           ? vehicleCustomerPayment.amountUsd
           : "",
         _reservationSavedAt: new Date().toISOString(),
+        _guideWelcomeOffer: !resolvedEditingId && !isMaintenance,
       });
       setError("");
       showSuccess(
@@ -51197,6 +51225,21 @@ ${catalogScript}
                     <FileText size={17} /> Cotizar
                   </button>
                 )}
+                {editingReservation.id && normalizeStatus(editingReservation.status) === "reserved" && !isAllianceReadonly && !isLogistics && !reservationSaving && !reservationDeleting && (
+                  <PostReservationGuide
+                    key={editingReservation.id}
+                    reservationId={String(editingReservation.__docId || editingReservation.id)}
+                    revision={editingReservation._reservationSavedAt || ""}
+                    reveal={Boolean(editingReservation._guideWelcomeOffer)}
+                    service="cars"
+                    draft={editingReservation}
+                    onEditGuide={isAdmin ? () => {
+                      if (!window.confirm("Abrir el editor de la guía. Guarda primero cualquier cambio pendiente en la reserva. ¿Continuar?")) return;
+                      setDigitalGuideSelection({ type: "cars", id: editingReservation.vehicleId });
+                      setEditingReservation(null); setModuleMode("guides");
+                    } : undefined}
+                  />
+                )}
               </div>
             )}
             {error && <div className="form-error">{error}</div>}
@@ -52932,10 +52975,8 @@ ${catalogScript}
             {reservationDeleting && <div className="notice" role="status">Eliminando reserva y actualizando registros vinculados…</div>}
             <div className="modal-actions bottom-actions">
               {editingReservation.id && normalizeStatus(editingReservation.status) === "reserved" && !isAllianceReadonly && !isLogistics && (
-                <button type="button" className="secondary" onClick={() => {
-                  if (!window.confirm("Abrir la guía de este activo. Guarda primero cualquier cambio pendiente en la reserva. ¿Continuar?")) return;
-                  setDigitalGuideSelection({ type: "cars", id: editingReservation.vehicleId });
-                  setEditingReservation(null); setModuleMode("guides");
+                <button type="button" className="secondary" disabled={reservationSaving || reservationDeleting} onClick={() => {
+                  document.getElementById("car-reservation-guide")?.scrollIntoView({block:"center",behavior:"smooth"});
                 }}>📖 Guía del cliente</button>
               )}
               {editingReservation.id &&

@@ -3,3 +3,20 @@
 .prg-action .prg-send:hover{background:#1b523a}.prg-action .prg-send:focus-visible{outline:3px solid #ba945c;outline-offset:3px}
 .prg-action small{font-size:12px;color:#686058;overflow-wrap:anywhere}.prg-action p{margin:0;flex:1 1 200px;line-height:1.5}.prg-action button{min-height:44px}.prg-unavailable{color:#785724}
 @media(max-width:600px){.prg-action{align-items:stretch}.prg-action .prg-send{width:100%;box-sizing:border-box}.prg-action small{width:100%;text-align:center}}
+
+/* Renta Car: una sola acción principal, con detalles cerrados por defecto. */
+.prg-car-compact{box-sizing:border-box;width:100%;margin:2px 0;padding:10px 12px;border:1px solid #e5dbce;border-radius:12px;background:#faf8f4;display:flex;flex-direction:column;align-items:stretch;gap:5px}
+.prg-car-main{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px}
+.prg-car-heading{display:flex;align-items:flex-start;flex-direction:column;gap:3px;min-width:0;font-size:14px;line-height:1.15}
+.prg-car-heading span{color:#246649;font-size:11px;font-weight:600}
+.prg-car-compact .prg-send{width:auto;min-height:42px;padding:9px 12px;font-size:13px;box-sizing:border-box}
+.prg-car-details summary{cursor:pointer;color:#61584d;font-size:12px;padding:7px 0;line-height:1.4}
+.prg-car-details summary:focus-visible{outline:2px solid #ba945c;outline-offset:2px;border-radius:4px}
+.prg-car-body{display:flex;flex-direction:column;gap:9px;padding-top:8px;border-top:1px solid #e5dbce}
+.prg-car-body small{text-align:left;overflow-wrap:anywhere}
+.prg-car-body label{display:flex;flex-direction:column;gap:5px;min-width:0}
+.prg-car-body input,.prg-car-body textarea{box-sizing:border-box;width:100%;min-width:0;font:inherit;line-height:1.45;border:1px solid #ddd4c8;border-radius:9px;padding:9px;background:white;color:#292621}
+.prg-car-body textarea{resize:vertical;max-height:260px}
+.prg-car-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.prg-car-actions button,.prg-car-actions a{display:flex;align-items:center;justify-content:center;text-align:center;min-width:0;min-height:44px;box-sizing:border-box;border:1px solid #ddd4c8;border-radius:10px;padding:8px;background:white;color:#292621;font:inherit;font-weight:600;text-decoration:none}
+@media(max-width:360px){.prg-car-main{gap:6px}.prg-car-compact{padding:9px}.prg-car-compact .prg-send{padding:8px;font-size:12px}.prg-car-actions{grid-template-columns:1fr}}

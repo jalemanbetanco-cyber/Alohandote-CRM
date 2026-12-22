@@ -6,7 +6,7 @@ function day(s){
 }
 function range(a,b){
  const startDate=day(a), endDate=day(b);
- if(endDate<=startDate) throw Error('Revisa las fechas de entrada y salida');
+ if(endDate<=startDate) throw Object.assign(Error('Revisa las fechas de entrada y salida'),{invalidInterval:true});
  return {startDate,endDate};
 }
 export function block(row,rules){
@@ -44,16 +44,30 @@ export function verify(text,expected){
 }
 export async function reconcile(id,io,rules){
  const [rows,old]=await Promise.all([io.read('lodgingReservations',id),io.read('publicIcalBlocks',id)]);
- const wanted=new Map();
+ const wanted=new Map(), pending=[];
  for(const [k,row] of rows){
-   const value=block(row,rules);
-   if(value)wanted.set(k,value);
+   try {
+     const value=block(row,rules);
+     if(value)wanted.set(k,value);
+   } catch(err) {
+     if(!err.invalidInterval)throw err;
+     const prior=old.get(k);
+     const detail=String(k)+' ('+day(row.startDate)+' a '+day(row.endDate)+')';
+     pending.push(detail+(prior?' [bloqueo previo conservado]':' [sin bloqueo previo]'));
+     if(prior)wanted.set(k,prior);
+   }
  }
  const changed=[...new Set([...wanted.keys(),...old.keys()])].filter(k=>!equal(wanted.get(k),old.get(k)));
  if(changed.length>450)throw Error('Demasiados cambios para una actualización segura');
  if(changed.length)await io.commit(async tx=>{
    const changes=await Promise.all(changed.map(async k=>{
      const [source,prior]=await Promise.all([tx.read('lodgingReservations',k),tx.read('publicIcalBlocks',k)]);
+     // Una advertencia de fechas nunca autoriza a retirar un registro ambiguo.
+     if(pending.length && !wanted.has(k) && source)return null;
+     if(pending.length && !wanted.has(k) && prior){
+       if(prior.source!=='alohandote-public-ical')return null;
+       if(!equal(old.get(k),prior))throw Error('Cambió el bloqueo público. Reintenta.');
+     }
      const current=source&&String(source.accommodationId)===id?block(source,rules):null;
      if(!equal(current,wanted.get(k)))throw Error('La reserva cambió durante la verificación');
      if(!current&&prior?.accommodationId!==id)return null;
@@ -61,13 +75,21 @@ export async function reconcile(id,io,rules){
    }));
    for(const change of changes)if(change)tx.write(...change);
  });
- return verify(await io.calendar(id),[...wanted.values()]);
+ let count;
+ try {
+   count=verify(await io.calendar(id),[...wanted.values()]);
+ } catch(err) {
+   if(!pending.length)throw err;
+   throw Error('Verificación incompleta. '+err.message+' · Revisar salida y entrada de '+pending.join(', '));
+ }
+ if(pending.length)throw Object.assign(Error('Actualización parcial · '+count+' eventos verificados. Salida igual o anterior a la entrada. Revisar '+pending.join(', ')),{partialCalendar:true});
+ return count;
 }
 export async function retry(work,wait=ms=>new Promise(r=>setTimeout(r,ms))){
  for(let i=0;;i++){
    try{return await work(i);}
    catch(e){
-     if(i===3||['permission-denied','unauthenticated','invalid-argument'].includes(e.code))throw e;
+     if(e.partialCalendar||i===3||['permission-denied','unauthenticated','invalid-argument'].includes(e.code))throw e;
      await wait(600*2**i);
    }
  }

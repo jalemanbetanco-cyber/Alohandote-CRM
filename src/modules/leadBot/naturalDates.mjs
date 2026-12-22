@@ -29,6 +29,15 @@ function dateTokens(text,today,previous,service='car'){
  }
  const sharedNumeric=/(?<![:\d/.-])\b(?:del?\s+|desde\s+(?:el\s+)?)?(\d{1,2})\s+(?:al|a|hasta(?:\s+el)?)\s+(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}))?\b/g;
  for(const m of text.matchAll(sharedNumeric)){const index=m.index+m[0].indexOf(m[1]);if(/\b(?:a\s+las?|alas?|las?)\s*$/.test(text.slice(Math.max(0,index-12),index)))continue;if(!tokens.some(t=>index>=t.index&&index<t.end))tokens.push({index,end:index+m[1].length,value:iso(Number(m[4]||year),Number(m[3]),Number(m[1])),explicitYear:!!m[4],month:Number(m[3]),day:Number(m[1])});}
+ // Infer only a stated month. Preserve explicit years, same-month past dates and relative dates.
+ if(service==='car'){
+  const currentMonth=Number(today.slice(5,7));
+  for(const token of tokens){
+   if(!token.explicitYear && token.month>=1 && token.month<currentMonth){
+    token.value=iso(year+1,token.month,token.day);
+   }
+  }
+ }
  const explicit=tokens.find(t=>t.month&&t.value);const context=explicit?.value||previous.startDate||today;const contextualMonth=Number(context.slice(5,7)),contextualYear=Number(context.slice(0,4));
  for(const m of text.matchAll(/\bel\s+(\d{1,2})\b/g))if(!occupied(m))put(m,iso(contextualYear,contextualMonth,Number(m[1])),{month:contextualMonth,day:Number(m[1]),explicitYear:false});
  for(const m of text.matchAll(/(?<![:\d/.-])\b(?:del?\s+)?(\d{1,2})\s+(?:al|hasta(?:\s+el)?)\s+(\d{1,2})\b/g)){
@@ -164,6 +173,7 @@ export function parseNaturalRequest(input,{now=new Date(),previous={},service='c
  if(!times.length&&previous.ambiguousTime){const period=/\b(manana|tarde|noche|am|pm)\b/.exec(text);if(period){error='Indícame también la hora; por ejemplo: 10 de la mañana.';}}
  if(!times.some(t=>t.ambiguous)&&times.some(t=>t.value&&!t.ambiguous)){delete data.ambiguousTime;delete data.ambiguousHour;}
  if(times.length===1&&times[0].value&&!times[0].ambiguous&&/\b(misma hora|ambos dias|ambas fechas|ambos a|ambas a)\b/.test(text)){data.deliveryTime=times[0].value;data.returnTime=times[0].value;}
+ if(service==='car'&&dates.length&&!error)return {data,error,recognized:true,carDateKeys:dates.map(t=>t.key).filter(Boolean)};
  return {data,error,recognized:dates.length+times.length>0};
 }
 export function missingCarQuestion(data){

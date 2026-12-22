@@ -56,6 +56,8 @@ export function vehicleModelEnquiry(event){
  return '';
 }
 export function modelPreference(input,prior='',aiModel=null){
+ if(/^(?:(?:hola|y|por favor|quiero|ver|quiero ver|muestrame|mandame|enviame|pasame|dame) )*(?:todos los (?:modelos|carros|vehiculos)|todas las opciones de (?:carros|vehiculos|renta car))(?: disponibles)?(?: por favor)?$/.test(norm(input)))return '';
+
  const n=norm(input);
  if(/\b(?:cualquier modelo|cualquier carro|cualquier vehiculo|no importa el modelo|me da igual el modelo)\b/.test(n))return '';
  if(/\b(?:que diferencia|que significa|como funciona)\b/.test(n))return prior;
@@ -108,7 +110,17 @@ export function lodgingPreferences(text,prior={}){
  if(/\b(?:sin estacionamiento|no necesito estacionamiento|no importa el estacionamiento)\b/.test(n))delete p.parking;
  else if(/\b(?:con estacionamiento|con parking|con puesto de estacionamiento|que tenga estacionamiento)\b/.test(n))p.parking=true;
  const location=n.match(/\b(?:en|para|a)\s+(lecheria|barcelona|puerto la cruz|guanta)\b/)?.[1];
- if(location)p.location=location;
+ if(location){
+  p.location=location;
+  p.allowNearby=location==='barcelona';
+  p.onlyZone=false;
+ }
+ if(p.location==='barcelona'&&/\b(solo|solamente|exclusivamente|unicamente|nada mas|obligatoriamente|estrictamente|indispensable|debe ser|tiene que ser|sin alternativas|no en lecheria|no quiero lecheria|descarta lecheria|excepto lecheria)\b/.test(n)){
+  p.onlyZone=true;p.allowNearby=false;
+ }
+ if(p.location==='barcelona'&&/\b(tambien puede ser lecheria|acepto lecheria|puede ser otra zona)\b/.test(n)){
+  p.onlyZone=false;p.allowNearby=true;
+ }
  if(/\b(?:cualquier zona|cualquier ubicacion|no importa la zona)\b/.test(n))delete p.location;
  return p;
 }

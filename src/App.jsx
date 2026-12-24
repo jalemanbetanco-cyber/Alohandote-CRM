@@ -6965,6 +6965,7 @@ function AlohandoteCRM() {
     canUseCloudData,
   );
 
+  const [esteiReadings,setEsteiReadings]=useState({});
   const [icalChecks,setIcalChecks]=useState({});
   const icalQueue=useRef(new Map());
   const currentCheck=icalChecks[selectedAccommodationId];
@@ -20317,7 +20318,7 @@ Eventos históricos recibidos: ${stats.historicalInFeed || 0}.
 Rango recibido: ${stats.oldestExternalDate || "sin eventos"} → ${stats.newestExternalDate || "sin eventos"}.
 Bloqueos creados: ${stats.created}.
 Fechas liberadas: ${stats.removed}.
-Las ausencias en calendarios completos se aplican en esta actualización.
+${stats.emptyEstei ? 'Estei sin eventos. Se conservan los bloqueos previos. Verifica las cancelaciones en Estei.' : 'Se aplican las ausencias de fuentes completas.'}
 Cancelaciones explícitas: ${stats.explicitCancellations || 0}.
 Bloqueos históricos conservados: ${stats.preservedHistorical || 0}.
 Bloqueos de otros proveedores conservados: ${stats.preservedExternal || 0}.`);
@@ -20471,7 +20472,7 @@ Eventos históricos recibidos: ${stats.historicalInFeed || 0}.
 Rango recibido: ${stats.oldestExternalDate || "sin eventos"} → ${stats.newestExternalDate || "sin eventos"}.
 Bloqueos creados: ${stats.created}.
 Fechas liberadas de esta fuente: ${stats.removed}.
-Las ausencias en calendarios completos se aplican en esta actualización.
+${stats.emptyEstei ? 'Estei sin eventos. Se conservan los bloqueos previos. Verifica las cancelaciones en Estei.' : 'Se aplican las ausencias de fuentes completas.'}
 Cancelaciones explícitas: ${stats.explicitCancellations || 0}.
 Bloqueos históricos conservados: ${stats.preservedHistorical || 0}.
 Bloqueos de otros calendarios conservados: ${stats.preservedExternal || 0}.`);
@@ -20606,6 +20607,7 @@ ${error?.message || "Error desconocido"}`);
       };
     const accommodationId = String(targetAccommodation.id || "");
     const externalEvents = [];
+    let emptyEstei=false,esteiCount=0;
     const completeSnapshotSources = new Set();
     const deltaSourceKeys = new Set();
     // Si una de varias URLs del mismo proveedor falla, su grupo no se barre.
@@ -20638,6 +20640,11 @@ ${error?.message || "Error desconocido"}`);
         },
         targetAccommodation,
       );
+      if (providerKey==="estei") {
+        esteiCount+=parsedEvents.length;
+        if(!parsedEvents.length)emptyEstei=true;
+        if(!parsedEvents.length || options.extraEstei)deltaSourceKeys.add(sourceKey);
+      }
       if (!validation.completeSnapshot) deltaSourceKeys.add(sourceKey);
       if (validation.completeSnapshot && !incompleteProviders.has(providerKey))
         completeSnapshotSources.add(sourceKey);
@@ -20952,6 +20959,7 @@ ${error?.message || "Error desconocido"}`);
     // bloqueadas aunque el UID vigente ya se haya actualizado. Se conserva un
     // único registro canónico y se retiran los duplicados de la misma fuente.
     for (const duplicate of duplicateImportedRows) {
+      if(options.extraEstei || emptyEstei)continue;
       if (!duplicate?.id) continue;
       await lodgingStore.removeItem(duplicate.id);
       removed += 1;
@@ -20986,7 +20994,11 @@ ${error?.message || "Error desconocido"}`);
             : "";
       const completeSource = completeSnapshotSources.has(itemSourceKey) ||
         completeSnapshotSources.has(`${accommodationId}-ical-${itemProvider}`);
-      if (!completeSource) continue;
+      if (emptyEstei && (itemProvider==="estei" || itemSourceKey===accommodationId+"-ical-estei")) {
+        protectedEmptyFeed++;
+        continue;
+      }
+      if (!completeSource || options.extraEstei) continue;
       const missingDecision = icalMissingEventDecision(item, { today: todayInCaracas });
       if (missingDecision === "protect_historical") {
         preservedHistorical += 1;
@@ -20996,7 +21008,13 @@ ${error?.message || "Error desconocido"}`);
       removed += 1;
     }
 
+    if(emptyEstei || esteiCount) {
+      reportEstei(targetAccommodation, emptyEstei
+        ? "Calendario vacío. Se conservan los bloqueos previos. Comprueba las cancelaciones en Estei."
+        : esteiCount+" eventos recibidos", emptyEstei);
+    }
     return {
+      emptyEstei,
       created,
       updated,
       removed,
@@ -21274,7 +21292,7 @@ Eventos históricos recibidos: ${reconcileStats.historicalInFeed || 0}.
 Rango recibido: ${reconcileStats.oldestExternalDate || "sin eventos"} → ${reconcileStats.newestExternalDate || "sin eventos"}.
 Bloqueos nuevos: ${reconcileStats.created}.
 Fechas liberadas/canceladas: ${reconcileStats.removed}.
-Las ausencias en calendarios completos se aplican en esta actualización.
+${reconcileStats.emptyEstei ? 'Estei sin eventos. Se conservan los bloqueos previos. Verifica las cancelaciones en Estei.' : 'Se aplican las ausencias de fuentes completas.'}
 Cancelaciones explícitas: ${reconcileStats.explicitCancellations || 0}.
 Bloqueos históricos conservados: ${reconcileStats.preservedHistorical || 0}.
 Bloqueos de proveedores con error conservados: ${reconcileStats.preservedExternal || 0}.
@@ -21385,6 +21403,22 @@ No se desvincularon calendarios.`);
     } catch (_) {}
   }
 
+  function esteiDue(apt, now) {
+    if (!accommodationIcalUrls(apt).some(url=>externalIcalProvider(url).isEstei)) return false;
+    const previous=(apt.icalSyncStatus||[]);
+    const times=(Array.isArray(previous)?previous:[]).filter(r=>r?.provider==="estei"||externalIcalProvider(r?.url||"").isEstei)
+      .map(r=>Date.parse(r?.lastSyncAt)||0);
+    let local=0;
+    try {local=Number(localStorage.getItem("alohandote.estei.last."+apt.id))||0;} catch {}
+    const last=Math.max(0,...times,local);
+    return !last || last>now.getTime() || now.getTime()-last>=15*60*1000;
+  }
+
+  function reportEstei(apt, message, warning=false) {
+    const stamp=new Date().toLocaleTimeString("es-VE",{timeZone:"America/Caracas"});
+    setEsteiReadings(prev=>({...prev,[apt.id]:{message:"Estei · "+stamp+" (VE) · "+message,warning}}));
+  }
+
   async function syncAllExternalIcalsSilent() {
     if (!acquireIcalSchedulerLock()) return;
     try {
@@ -21394,12 +21428,17 @@ No se desvincularon calendarios.`);
           apt?.id &&
           apt?.active !== false &&
           accommodationIcalUrls(apt).length &&
-          icalSchedulerIsDue(apt, now),
+          (icalSchedulerIsDue(apt, now) || esteiDue(apt, now)),
       );
 
       for (const apt of accommodationsWithIcal) {
-        if (!icalSchedulerIsDue(apt, new Date())) continue;
-        const urls = accommodationIcalUrls(apt);
+        const extraEstei = !icalSchedulerIsDue(apt, new Date());
+        const urls = accommodationIcalUrls(apt).filter(url=>!extraEstei || externalIcalProvider(url).isEstei);
+        const hasEstei = urls.some(url=>externalIcalProvider(url).isEstei);
+        if (extraEstei && !esteiDue(apt,new Date())) continue;
+        if (hasEstei) {
+          try {localStorage.setItem("alohandote.estei.last."+apt.id,String(Date.now()));} catch {}
+        }
 
         try {
           const fetchedCalendars = [];
@@ -21430,6 +21469,14 @@ No se desvincularon calendarios.`);
             }
           }
 
+          const esteiFailed=failedCalendars.some(r=>r.provider==="estei");
+          if(esteiFailed) reportEstei(apt,"Error de lectura. Revisa el diagnóstico.",true);
+          if(extraEstei){
+            // Las lecturas adicionales no cambian el horario ni los datos de otros canales.
+            if(fetchedCalendars.length) await reconcileIcalEventsForAccommodation(apt,fetchedCalendars,{extraEstei:true});
+            if(esteiFailed) reportEstei(apt,"Lectura incompleta. Revisa el diagnóstico.",true);
+            continue;
+          }
           if (!fetchedCalendars.length) {
             const failedAt = new Date().toISOString();
             await accommodationsStore.editItem(apt.id, {
@@ -21511,6 +21558,7 @@ No se desvincularon calendarios.`);
             })),
           });
         } catch (err) {
+          if(hasEstei) reportEstei(apt,"Sincronización incompleta. Revisa el diagnóstico.",true);
           console.warn(
             `Sincronización iCal silenciosa omitida para ${apt.name || apt.id}:`,
             err?.message || err,
@@ -21525,6 +21573,10 @@ No se desvincularon calendarios.`);
   const inventoryReadyForIcal=mayStartIcal(vehiclesStore,accommodationsStore,lodgingStore);
   useEffect(() => {
     if (!inventoryReadyForIcal || !isFirebaseReady || !accommodations.length) return undefined;
+    const resumeEstei=()=>{
+      if(document.visibilityState==="visible" && accommodations.some(a=>a?.id && a.active!==false && esteiDue(a,new Date()))) syncAllExternalIcalsSilent();
+    };
+    document.addEventListener("visibilitychange",resumeEstei);
     // Heartbeat liviano: revisa cada 5 min, pero sincroniza solo cuando vence la ventana real.
     const initialTimer = setTimeout(() => {
       syncAllExternalIcalsSilent();
@@ -21536,6 +21588,7 @@ No se desvincularon calendarios.`);
       5 * 60 * 1000,
     );
     return () => {
+      document.removeEventListener("visibilitychange",resumeEstei);
       clearTimeout(initialTimer);
       clearInterval(timer);
     };
@@ -45274,7 +45327,12 @@ ${catalogScript}
           {selectedAccommodation && canManageVehicles && (
             <div role="status" style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:10,padding:"10px 12px",borderRadius:12,background:currentCheck?.state==="error"?"#fff1f1":"#f6f6f0",color:currentCheck?.state==="ok"?"#185942":currentCheck?.state==="error"?"#932139":"#443931",fontSize:14}}>
               <span style={{flex:"1 1 210px"}}>{currentCheck?.message||"iCal · Sin verificar en esta sesión"}</span>
-              <button type="button" className="secondary" disabled={currentCheck?.state==="busy"} onClick={()=>testAccommodationIcalLink(selectedAccommodation)}>Verificar iCal</button>
+              <button type="button" className="secondary" disabled={currentCheck?.state==="busy"} onClick={()=>testAccommodationIcalLink(selectedAccommodation)}>Verificar exportación iCal</button>
+              {esteiReadings[selectedAccommodation.id] && (
+                <span style={{width:"100%",color:esteiReadings[selectedAccommodation.id].warning?"#934500":"#185942"}}>
+                  {esteiReadings[selectedAccommodation.id].message}
+                </span>
+              )}
             </div>
           )}
           {!visibleAccommodations.length ? (

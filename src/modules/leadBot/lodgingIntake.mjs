@@ -26,6 +26,10 @@ export function lodgingGuestCount(input,{embedded=false}={}){
  }
  const direct=text.match(/^(?:(?:somos|seremos|para|seriamos|serian|vamos|iremos)\s+)?(\d{1,3})(?:\s+(?:personas?|huesped(?:es)?|pasajeros?))?[.!]?$/);
  if(direct&&(!embedded||/personas?|huesped|somos|seremos|seriamos|serian|vamos|iremos/.test(text)))return {count:Number(direct[1]),description:String(input)};
+ if(embedded&&/\b(?:hoy|manana|esta noche)\b/.test(text)&&!/\b(?:somos|seremos|seriamos|personas?|huespedes|o|hasta|al)\b/.test(text)){
+  const tail=text.match(/\bpara ([1-8])(?: por favor)?[.!?]*$/);
+  if(tail)return {count:Number(tail[1]),description:tail[0]};
+ }
  if(embedded){const explicit=text.match(/\b(\d{1,3})\s+(?:personas?|huesped(?:es)?)\b/)||text.match(/\b(?:somos|seremos|seriamos)\s+(\d{1,3})\b/);if(explicit)return {count:Number(explicit[1]),description:explicit[0]};}
  return {count:NaN};
 }
@@ -33,8 +37,31 @@ export function lodgingConfirmation(data){
  const nights=Math.round((Date.parse(data.endDate+'T00:00:00Z')-Date.parse(data.startDate+'T00:00:00Z'))/86400000);
  return `📅 *Entrada:* ${lodgingDateLabel(data.startDate)}\n📅 *Salida:* ${lodgingDateLabel(data.endDate)} (${nights} ${nights===1?'noche':'noches'})\n👥 *Huéspedes:* ${data.passengers}\n\n¿Confirmas estos datos? Responde *Sí* o *No*.`;
 }
+// Relative lodging dates in Venezuela. Morning is a time qualifier.
+export function conversationalNight(input,now=new Date(),previous={}){
+ const t=norm(input).replace(/[¿?¡!.,]+/g,' ').replace(/\s+/g,' ').trim();
+ if(!/\b(hoy|manana|esta noche)\b/.test(t))return null;
+ if(/\b(no|ayer|lunes|martes|miercoles|jueves|viernes|sabado|domingo|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|dias|noches|semana|madrugada)\b/.test(t)||/\d/.test(t.replace(/\b\d+ (?:personas?|huespedes|adultos?|ninos?|habitaciones?|noche)\b/g,'').replace(/\bsomos \d+\b/g,'').replace(/\bpara [1-8]$/,'')))return null;
+ const today=new Date(new Date(now).getTime()-14400000).toISOString().slice(0,10);
+ const tomorrow=addDays(today,1);
+ const clean=t.replace(/\b(?:en|por|de|a) la manana\b/g,' ').replace(/\s+/g,' ').trim();
+ if(/\b(?:hoy|esta noche) o (?:para )?manana\b/.test(clean))return {error:'¿Prefieres entrar hoy o mañana? ¿Por cuántas noches?'};
+ if(/^(?:y |tambien |puede ser |seria |mejor |para |de |desde |un apto |un apartamento |alojamiento |necesito |quiero |busco )*manana (?:para|hasta|al) (?:el )?(?:otro dia|dia siguiente|pasado manana)(?: para .+)?$/.test(clean)&&!/\bhoy\b/.test(t))
+  return {startDate:tomorrow,endDate:addDays(today,2)};
+ if(/\bpasado manana\b/.test(clean))return null;
+ const dates=clean.match(/\b(?:manana|hoy)\b/g)||[];
+ if(dates.join(' ')==='hoy manana'&&/\bhoy (?:para |pa |hasta |a |al |con salida |con salida el |salgo |y salgo |y salimos |y me voy |y salida |salida |es la entrada y |y saldre |entrego |y entrego |con salida para |y me retiro |y salir )manana\b/.test(clean))
+  return {startDate:today,endDate:tomorrow};
+ if(!dates.includes('manana')&&/\b(?:esta noche|(?:por |para )?la noche de hoy|solo por hoy|hoy (?:por |para )?(?:una sola|una|1) noche)\b/.test(clean)&&!/\b(?:salgo|salida|hasta|entrego|llego|ingreso|entro)\b/.test(clean))
+  return {startDate:today,endDate:tomorrow};
+ if(previous.startDate===today&&dates.length&&dates.every(d=>d==='manana')&&/\b(?:salgo|saldre|salida|me retiro|nos vamos|salimos|me voy|entrego)\b/.test(clean)&&!/\b(?:entrada|llego|entro|ingreso)\b/.test(clean))
+  return {startDate:today,endDate:tomorrow};
+ return null;
+}
 export function parseLodgingDates(input,{now=new Date(),previous={}}={}){
  const n=norm(input),base={startDate:previous.startDate,endDate:previous.endDate},today=new Date(new Date(now).getTime()-4*3600000).toISOString().slice(0,10);
+ const night=conversationalNight(input,now,base);
+ if(night)return night.error?{data:{},recognized:true,error:night.error}:finish(night);
  // Resolve an earlier distinction between date boundaries and nights stayed.
  if(previous.dateChoice&&/^(1|2)$/.test(n)){
   const {startDate,endDate}=previous.dateChoice;

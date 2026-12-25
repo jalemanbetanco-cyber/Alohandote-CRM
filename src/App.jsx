@@ -5856,6 +5856,39 @@ function rentalReceiptSummary(r, rates) {
   return {total,paid,pending,state:unresolved ? "review" : pending===0 ? "paid" : "due"};
 }
 
+function rentalTaskBalance(record, info, delivery) {
+  if (!info || !["paid","due"].includes(info.state)) return null;
+  const cents=value=>{
+    if(typeof value!=="number" && typeof value!=="string")return null;
+    const raw=String(value).trim().replace(",",".");
+    if(!/^\d+(?:\.\d+)?$/.test(raw))return null;
+    const amount=Math.round(Number(raw)*100);
+    return Number.isSafeInteger(amount)?amount:null;
+  };
+  const rental=cents(info.pending);
+  if(rental===null)return null;
+  const state=String(record.securityDepositStatus||"").trim().toLowerCase();
+  const closed=Boolean(record.securityDepositSettledAt)||/^(devuelto|retenido|liquidado|reintegrado)/.test(state);
+  const required=cents(String(record.depositAmount??"").trim() || record.securityDepositRequiredAmount);
+  const raw=String(record.securityDepositReceivedAmount??"").trim();
+  const usd=String(record.securityDepositAmountUsd??"").trim();
+  let deposit=null;
+  if(closed && !delivery) deposit=0;
+  else if(!closed && required!==null){
+    if(required===0)deposit=0;
+    else if(state==="anulado")deposit=required;
+    else {
+      const bs=record.securityDepositCurrency==="Bs" || isBsPaymentMethod(record.securityDepositMethod);
+      const received=usd?cents(usd):bs && (num(raw)>0 || num(record.securityDepositAmountBs)>0)?null:cents(raw||"0");
+      const inconsistent=(received===0 && (num(raw)>0 || state==="validado" || state==="recibido parcial")) ||
+        (raw!=="" && cents(raw)===null);
+      if(received!==null && !inconsistent)deposit=Math.max(0,required-received);
+    }
+  }
+  const total=deposit===null?null:(rental+deposit)/100;
+  return {rental:rental/100,deposit:deposit===null?null:deposit/100,total};
+}
+
 function RentalTaskReceipt({docId, reservationId, vehicleId, rates, onPrint, delivery}) {
   const [record,setRecord] = useState(null);
   const [notice,setNotice] = useState("Verificando el pago del alquiler…");
@@ -5885,20 +5918,25 @@ function RentalTaskReceipt({docId, reservationId, vehicleId, rates, onPrint, del
     return ()=>{live=false;stop?.();window.removeEventListener("offline",offline);window.removeEventListener("online",reconnect);};
   },[docId,reservationId,vehicleId,attempt]);
   const info = record && rentalReceiptSummary(record,rates);
-  const paid=info?.state==="paid", due=info?.state==="due";
-  const color=paid?"#14593e":due?"#9c271b":"#74460c";
-  return <section aria-label="Pago del alquiler" style={{margin:"0 0 14px",padding:14,borderRadius:16,border:"1px solid "+(paid?"#addbc6":due?"#f2bcb4":"#ebd4ab"),background:paid?"#effaf4":due?"#fff4f2":"#fff9ee",color,display:"grid",gap:9}}>
-    <strong role="status">{paid?"Alquiler pagado al 100 %":due?"Saldo pendiente · "+money(info.pending):record?"Pago sin verificar":notice}</strong>
-    {record && <small>{receiptNumber(record)} · {record.customerName || "Cliente"}</small>}
-    {info && (paid||due) && <div style={{display:"flex",flexWrap:"wrap",gap:12,justifyContent:"space-between"}}>
-      {[["Alquiler",info.total],["Abonado",info.paid],["Saldo",info.pending]].map(([label,value])=>
-        <div key={label}><small style={{display:"block"}}>{label}</small><strong>{money(value)}</strong></div>)}
-    </div>}
-    {record && !info && <small>Revisa el estado y el importe de la reserva con Administración.</small>}
-    {info && !paid && !due && <small>Hay importes por conciliar. Confirma el pago con Administración.</small>}
-    {delivery && !paid && <strong style={{fontSize:13}}>Confirma el pago completo antes de entregar el vehículo.</strong>}
-    {info && <small>La garantía se verifica por separado.</small>}
-    {(paid||due) && <button type="button" className="secondary" style={{display:"inline-flex",justifyContent:"center",alignItems:"center",gap:7,width:"100%",minHeight:42}} onClick={()=>{
+  const balance = rentalTaskBalance(record,info,delivery);
+  const paid=balance?.total===0, due=balance?.total>0;
+  const color=paid?"#15583e":due?"#8f251e":"#754609";
+  const amount=value=>value===null?"Por confirmar":value.toLocaleString("es-VE",{minimumFractionDigits:Number.isInteger(value)?0:2,maximumFractionDigits:2})+" USD";
+  const line=(label,value,main=false)=><div style={{display:"flex",alignItems:"baseline",justifyContent:"space-between",gap:6,flexWrap:"wrap",fontSize:main?16:14,fontWeight:main?800:500,...(main?{paddingTop:8,borderTop:"1px solid #95291533"}:{})}}>
+    <span style={{color:"inherit",fontSize:"inherit",fontWeight:"inherit"}}>{label}</span>
+    <strong style={{fontSize:"inherit",color:"inherit",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{amount(value)}</strong>
+  </div>;
+  return <section aria-label="Cobro de Renta Car" style={{margin:"0 0 14px",padding:14,borderRadius:16,border:"1px solid "+(paid?"#addbc6":due?"#f2bcb4":"#ebd4ab"),background:paid?"#effaf4":due?"#fff5f3":"#fff9ee",color,display:"grid",gap:10}}>
+    <div role="status" style={{display:"grid",gap:7,lineHeight:1.3}}>
+      {paid ? <strong style={{color,fontSize:16}}>Pago completo · Nada por cobrar</strong> : balance ? <>
+        {line("Saldo del alquiler",balance.rental)}
+        {line("Depósito pendiente",balance.deposit)}
+        {due && line("Total por cobrar",balance.total,true)}
+        {due && delivery && <div style={{fontSize:13,fontWeight:600}}>Cobra el total pendiente antes de entregar el vehículo.</div>}
+        {!due && <strong style={{fontSize:13,color}}>Confirma el depósito con Administración antes de cobrar.</strong>}
+      </> : <strong style={{color}}>{record?"Pago sin verificar. Consulta con Administración.":notice}</strong>}
+    </div>
+    {balance && <button type="button" className="secondary" style={{display:"inline-flex",justifyContent:"center",alignItems:"center",gap:7,width:"100%",minHeight:42,background:"#fff",color:"#302e2a",border:"1px solid #0002",borderRadius:22,fontWeight:700}} onClick={()=>{
       if(navigator.onLine===false){setRecord(null);setNotice("Sin conexión. Pago sin verificar.");return;}
       onPrint(record);
     }}><FileText size={16}/> Ver recibo PDF</button>}

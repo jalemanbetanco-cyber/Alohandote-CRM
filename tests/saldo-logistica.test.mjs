@@ -1,0 +1,30 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+const src=fs.readFileSync("src/App.jsx","utf8").replaceAll("\r\n","\n");
+const ctx=vm.createContext({});
+for(const name of ["num","paymentBucket","isBsPaymentMethod","rentalTaskBalance"]){
+ const i=src.indexOf("\nfunction "+name+"(");assert.ok(i>=0,name);
+ vm.runInContext(src.slice(i,src.indexOf("\n}",i)+2),ctx);
+}
+const check=(pending,props={},delivery=true)=>ctx.rentalTaskBalance({depositAmount:100,...props},{pending,state:pending?"due":"paid"},delivery);
+test("95 + 100 = 195",()=>assert.equal(check(95).total,195));
+test("solo depósito",()=>assert.equal(check(0).total,100));
+test("solo alquiler",()=>assert.equal(check(95,{securityDepositAmountUsd:"100"}).total,95));
+test("depósito parcial",()=>assert.equal(check(95,{securityDepositReceivedAmount:40}).total,155));
+test("pago completo",()=>assert.equal(check(0,{securityDepositAmountUsd:"100"}).total,0));
+test("excedente de depósito no cubre el alquiler",()=>assert.equal(check(95,{securityDepositAmountUsd:200}).total,95));
+test("céntimos",()=>assert.equal(check(0.01,{securityDepositReceivedAmount:"99,98"}).total,0.03));
+test("sin depósito requerido",()=>assert.equal(check(0,{depositAmount:"0"}).total,0));
+test("importe ausente sin falso pagado",()=>assert.equal(check(0,{depositAmount:""}).total,null));
+test("importe inválido",()=>assert.equal(check(95,{depositAmount:"?"}).total,null));
+test("depósito antiguo",()=>assert.equal(check(95,{depositAmount:"",securityDepositRequiredAmount:100}).total,195));
+test("equivalencia Bs",()=>assert.equal(check(95,{securityDepositCurrency:"Bs",securityDepositReceivedAmount:"5000",securityDepositAmountUsd:"50"}).total,145));
+test("Bs por conciliar",()=>assert.equal(check(0,{securityDepositCurrency:"Bs",securityDepositReceivedAmount:5000}).total,null));
+test("anulado no se acredita",()=>assert.equal(check(95,{securityDepositAmountUsd:"100",securityDepositStatus:"Anulado"}).total,195));
+test("depósito devuelto no se cobra otra vez",()=>assert.equal(check(5,{securityDepositSettledAt:"2026-12-25"},false).total,5));
+test("garantía liquidada en entrega requiere revisión",()=>assert.equal(check(0,{securityDepositSettledAt:"2026-12-25"}).total,null));
+test("estado sin importe",()=>assert.equal(check(0,{securityDepositStatus:"Validado"}).total,null));
+test("sin confirmación de pago",()=>assert.equal(ctx.rentalTaskBalance({}, {state:"review"},true),null));
+test("recibo al final",()=>{const view=src.slice(src.indexOf("function RentalTaskReceipt("),src.indexOf("function AlohandoteCRM("));assert.ok(view.indexOf("Total por cobrar")>0&&view.indexOf("Ver recibo PDF")>view.indexOf("Total por cobrar"));assert.ok(!view.includes("receiptNumber(record)"));});

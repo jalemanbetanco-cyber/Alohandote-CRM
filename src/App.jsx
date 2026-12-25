@@ -5823,6 +5823,89 @@ export default function App() {
   return token !== null ? <DigitalGuidePublic token={token} /> : <AlohandoteCRM />;
 }
 
+// Recibo de Renta Car en tareas autenticadas. No se infiere por nombre o fecha.
+function rentalReceiptMatch(item, rows) {
+  const id = String(item?.reservationId || "").trim();
+  if (!id || !item.vehicleId || id.includes("/")) return null;
+  const matches = rows.filter(r => [r.id,r.__docId].some(v => String(v || "") === id));
+  const row = matches[0];
+  if (matches.length !== 1 || String(row.vehicleId) !== String(item.vehicleId)) return null;
+  const key = String(row.__docId || row.id || "");
+  return key && !key.includes("/") ? key : null;
+}
+
+function rentalReceiptSummary(r, rates) {
+  if (!r || !r.status || !["reserved","returned"].includes(normalizeStatus(r.status)) ||
+      r.cancelledAt || r.refundAt || r.calendarReleased || r.cancellationType === "annulment_refund")
+    return null;
+  const total = num(r.totalAmount);
+  if (!(total > 0) || !Number.isSafeInteger(Math.round(total * 100))) return null;
+  const reseller = isResellerReservation(r);
+  const history = reseller ? normalizeResellerCustomerPayments(r) : normalizePaymentHistory(r);
+  const paid = reseller ? resellerCustomerPaymentTotals(r).amountUsd : storedPaidUsd(r,rates);
+  const pending = reseller ? Math.max(0,Number((total-paid).toFixed(2))) : pendingAmount(r,rates);
+  const legacyBs = reseller && !r.resellerCustomerPaymentHistory?.length &&
+    isBsPaymentMethod(r.resellerCustomerPaymentMethod) && num(r.resellerCustomerPaidAmount)>0 &&
+    !(num(r.resellerCustomerPaidUsd)>0);
+  const missingRate = history.some(p => isBsPaymentMethod(p.method) &&
+    (num(p.rawAmount)>0 || num(p.amountBs)>0) && !(num(p.amountUsd)>0));
+  const unresolved = !Number.isFinite(paid) || !Number.isFinite(pending) ||
+    legacyBs || missingRate || (!reseller && !history.length && isBsPaymentMethod(r.paymentMethod) &&
+      storedPaidBs(r,rates)>0 && !(paid>0)) ||
+    (pending===0 && !(paid>0)) || paid<0;
+  return {total,paid,pending,state:unresolved ? "review" : pending===0 ? "paid" : "due"};
+}
+
+function RentalTaskReceipt({docId, reservationId, vehicleId, rates, onPrint, delivery}) {
+  const [record,setRecord] = useState(null);
+  const [notice,setNotice] = useState("Verificando el pago del alquiler…");
+  const [attempt,retry] = useState(0);
+  useEffect(() => {
+    let live=true, stop;
+    const clear = message => { if(live){setRecord(null);setNotice(message);} };
+    const offline = () => clear("Sin conexión. No se pudo verificar el pago.");
+    const reconnect = () => retry(v=>v+1);
+    const failed = () => clear("No se pudo consultar la reserva. Verifica el pago con Administración.");
+    window.addEventListener("offline",offline);
+    window.addEventListener("online",reconnect);
+    clear("Verificando el pago del alquiler…");
+    try {
+      stop=onSnapshot(doc(db,"reservations",docId),{includeMetadataChanges:true},snap=>{
+        if(!live)return;
+        if(navigator.onLine===false)return offline();
+        if(snap.metadata.fromCache || snap.metadata.hasPendingWrites)
+          return clear("Esperando confirmación del servidor. Pago sin verificar.");
+        if(!snap.exists())return clear("La reserva ya no está disponible.");
+        const row={...snap.data(),__docId:snap.id};
+        if(!row.id)row.id=snap.id;
+        if(rentalReceiptMatch({reservationId,vehicleId},[row])!==docId)return failed();
+        setRecord(row);
+      },failed);
+    } catch { failed(); }
+    return ()=>{live=false;stop?.();window.removeEventListener("offline",offline);window.removeEventListener("online",reconnect);};
+  },[docId,reservationId,vehicleId,attempt]);
+  const info = record && rentalReceiptSummary(record,rates);
+  const paid=info?.state==="paid", due=info?.state==="due";
+  const color=paid?"#14593e":due?"#9c271b":"#74460c";
+  return <section aria-label="Pago del alquiler" style={{margin:"0 0 14px",padding:14,borderRadius:16,border:"1px solid "+(paid?"#addbc6":due?"#f2bcb4":"#ebd4ab"),background:paid?"#effaf4":due?"#fff4f2":"#fff9ee",color,display:"grid",gap:9}}>
+    <strong role="status">{paid?"Alquiler pagado al 100 %":due?"Saldo pendiente · "+money(info.pending):record?"Pago sin verificar":notice}</strong>
+    {record && <small>{receiptNumber(record)} · {record.customerName || "Cliente"}</small>}
+    {info && (paid||due) && <div style={{display:"flex",flexWrap:"wrap",gap:12,justifyContent:"space-between"}}>
+      {[["Alquiler",info.total],["Abonado",info.paid],["Saldo",info.pending]].map(([label,value])=>
+        <div key={label}><small style={{display:"block"}}>{label}</small><strong>{money(value)}</strong></div>)}
+    </div>}
+    {record && !info && <small>Revisa el estado y el importe de la reserva con Administración.</small>}
+    {info && !paid && !due && <small>Hay importes por conciliar. Confirma el pago con Administración.</small>}
+    {delivery && !paid && <strong style={{fontSize:13}}>Confirma el pago completo antes de entregar el vehículo.</strong>}
+    {info && <small>La garantía se verifica por separado.</small>}
+    {(paid||due) && <button type="button" className="secondary" style={{display:"inline-flex",justifyContent:"center",alignItems:"center",gap:7,width:"100%",minHeight:42}} onClick={()=>{
+      if(navigator.onLine===false){setRecord(null);setNotice("Sin conexión. Pago sin verificar.");return;}
+      onPrint(record);
+    }}><FileText size={16}/> Ver recibo PDF</button>}
+    {!record && <button type="button" className="secondary" onClick={()=>retry(v=>v+1)}>Volver a verificar</button>}
+  </section>;
+}
+
 function AlohandoteCRM() {
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [executiveDashboardView, setExecutiveDashboardView] = useState("daily");
@@ -6122,6 +6205,7 @@ function AlohandoteCRM() {
   const monthlyPlatformSaveLock = useRef(false);
   const [editingVehicleCheckin, setEditingVehicleCheckin] = useState(null);
   const [editingVehicleDelivery, setEditingVehicleDelivery] = useState(null);
+  const [receiptTaskSource, setReceiptTaskSource] = useState("");
   const [editingCleaningTask, setEditingCleaningTask] = useState(null);
   const [editingInventoryItem, setEditingInventoryItem] = useState(null);
   const [editingInventoryMovement, setEditingInventoryMovement] =
@@ -22360,6 +22444,7 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
     });
   }
   function openVehicleDeliveryForm(operationItem) {
+    setReceiptTaskSource(String(operationItem?.reservationId || ""));
     const vehicle =
       vehicles.find((item) => item.id === operationItem?.vehicleId) ||
       selectedVehicle ||
@@ -22415,6 +22500,7 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
   }
 
   function openVehicleReceptionForm(operationItem) {
+    setReceiptTaskSource(String(operationItem?.reservationId || ""));
     const vehicle =
       vehicles.find((item) => item.id === operationItem?.vehicleId) ||
       selectedVehicle ||
@@ -22634,6 +22720,21 @@ html,body{margin:0;padding:0;background:#f3eee6;color:#161616;font-family:Arial,
     } catch (_) {
       return "Pendiente";
     }
+  }
+
+  function renderRentalTaskReceipt(item, delivery) {
+    if (publicOperationsMode || publicReceptionMode || !user?.uid ||
+        !(isAdmin || isLogistics || canUseCarLogistics || isExecutiveIntegral)) return null;
+    const docId = rentalReceiptMatch(item,reservationsStore.items);
+    if (!docId || receiptTaskSource !== String(item.reservationId || "") ||
+        !vehicles.some(v=>v.id===item.vehicleId && (!isLogistics || isOwnVehicle(v))))
+      return <div role="status" className="document-box operation-context">
+        <strong>Pago sin verificar</strong>
+        <small>No se encontró una reserva vinculada de forma inequívoca. {delivery?"Confirma el pago con Administración antes de entregar.":"Revisa el vínculo de la tarea."}</small>
+      </div>;
+    return <RentalTaskReceipt key={JSON.stringify([user.uid,docId,item.reservationId,item.vehicleId,delivery])}
+      docId={docId} reservationId={item.reservationId} vehicleId={item.vehicleId}
+      delivery={delivery} rates={exchangeRates} onPrint={generateReceipt}/>;
   }
 
   function renderVehicleLogisticsInstructions(item = {}) {
@@ -54444,6 +54545,7 @@ ${catalogScript}
             >
               <FileText size={17} /> Contrato PDF
             </button>
+            {renderRentalTaskReceipt(editingVehicleDelivery, true)}
             {renderVehicleLogisticsInstructions(editingVehicleDelivery)}
             <label>
               Vehículo
@@ -54773,6 +54875,7 @@ ${catalogScript}
                 </button>
               </div>
             )}
+            {renderRentalTaskReceipt(editingVehicleCheckin, false)}
             {renderVehicleLogisticsInstructions(editingVehicleCheckin)}
             {(editingVehicleCheckin.departureFuelLevel ||
               editingVehicleCheckin.departureNotes ||

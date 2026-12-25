@@ -1,0 +1,40 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+const src=fs.readFileSync('src/App.jsx','utf8').replaceAll('\r\n','\n');
+const context=vm.createContext({});
+for(const k of ['num','totalServiceBs','amountBsForRecord','effectiveEuroRate','paymentBucket','normalizeStatus','normalizePaymentHistory','paymentHistoryTotals','storedPaidUsd','storedPaidBs','paymentAmountUsdForRecord','paymentAmountBsForRecord','isBsPaymentMethod','normalizeResellerCustomerPayments','resellerCustomerPaymentTotals','isResellerReservation','isResellerRole','alohandoteReceivableTarget','pendingAmount','rentalReceiptMatch','rentalReceiptSummary']){
+ const i=src.indexOf('\nfunction '+k+'(');assert.ok(i>=0,k);
+ vm.runInContext(src.slice(i,src.indexOf('\n}',i)+2),context);
+}
+context.euroRateValue=(rates,fallback)=>Number(fallback)||0;
+context.normalizeRole=r=>String(r||'').toLowerCase();
+const base={id:'r1',vehicleId:'auto',status:'reserved',totalAmount:150,amount:0,customerName:'Prueba',paymentMethod:'$ Efectivo'};
+const check=props=>context.rentalReceiptSummary({...base,...props},null);
+const find=(props,rows=[base])=>context.rentalReceiptMatch({reservationId:'r1',vehicleId:'auto',...props},rows);
+test('vinculación por ID y vehículo',()=>assert.equal(find({},[{...base,__docId:'firestore'}]),'firestore'));
+test('sin coincidencia aproximada',()=>assert.equal(find({reservationId:'',customerName:'Prueba'}),null));
+test('otro vehículo',()=>assert.equal(find({vehicleId:'otro'}),null));
+test('dos reservas del mismo vehículo',()=>assert.equal(find({},[{...base,id:'r2'},base]),'r1'));
+test('ID duplicado',()=>assert.equal(find({},[base,base]),null));
+test('sin pago',()=>assert.equal(check({}).pending,150));
+test('estado manual no sustituye abonos',()=>assert.equal(check({amount:30,paymentStatus:'Pagado'}).pending,120));
+test('pago completo',()=>assert.equal(check({amount:150}).state,'paid'));
+test('garantía excluida',()=>assert.equal(check({amount:50,securityDepositAmountUsd:100}).pending,100));
+test('un centavo pendiente',()=>assert.equal(check({amount:149.99}).state,'due'));
+test('dos abonos',()=>assert.equal(check({paymentHistory:[{amount:70},{amount:80}]}).state,'paid'));
+test('abono duplicado',()=>assert.equal(check({payments:[{id:'a',amount:75}],installments:[{id:'a',amount:75}]}).pending,75));
+test('Bs sin equivalencia',()=>assert.equal(check({amount:15000,paymentMethod:'Pago en Bs'}).state,'review'));
+test('equivalente histórico Bs',()=>assert.equal(check({amount:15000,paymentMethod:'Pago en Bs',bcvEuroRate:100}).state,'paid'));
+test('revendedor con pago propio y cliente pendiente',()=>assert.equal(check({resellerChannel:true,amount:150,resellerCustomerPaidAmount:30}).pending,120));
+test('revendedor con pago del cliente completo',()=>assert.equal(check({resellerChannel:true,resellerCustomerPaymentHistory:[{amountUsd:150}]}).state,'paid'));
+test('Bs de revendedor sin equivalencia',()=>assert.equal(check({resellerChannel:true,resellerCustomerPaymentMethod:'Bs',resellerCustomerPaidAmount:15000}).state,'review'));
+for(const props of [{status:'anulada'},{status:'maintenance'},{refundAt:'2026-12-25'},{totalAmount:''},{totalAmount:0},{calendarReleased:true}])test('sin validar '+JSON.stringify(props),()=>assert.equal(check(props),null));
+test('integración con recibo vigente y modales internos',()=>{
+ assert.equal(src.split('{renderRentalTaskReceipt(editingVehicleDelivery, true)}').length,2);
+ assert.equal(src.split('{renderRentalTaskReceipt(editingVehicleCheckin, false)}').length,2);
+ assert.ok(src.includes('onPrint={generateReceipt}'));
+ assert.match(src,/function renderRentalTaskReceipt[\s\S]{0,120}publicOperationsMode \|\| publicReceptionMode \|\| !user\?\.uid/);
+ assert.ok(src.includes('snap.metadata.fromCache || snap.metadata.hasPendingWrites'));
+});

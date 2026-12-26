@@ -58,8 +58,62 @@ export function conversationalNight(input,now=new Date(),previous={}){
   return {startDate:today,endDate:tomorrow};
  return null;
 }
+// Use the checkout month for "del 30 al 2 de enero". Reject impossible days.
+export function shortStayRange(input,now=new Date(),previous={}){
+ const n=norm(input).replace(/\s*\/\s*/g,'/').replace(/\s+/g,' ').replace(/[.!?]+$/,'');
+ const today=new Date(new Date(now).getTime()-14400000).toISOString().slice(0,10);
+ const months='enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split(' ');
+ const make=(y,m,d)=>{
+  const value=new Date(Date.UTC(y,m-1,d)).toISOString().slice(0,10);
+  return Number(value.slice(8))===d&&d>0?value:null;
+ };
+ const fail=()=>({recognized:true,error:'¿Me indicas la entrada y la salida con día y mes? Por ejemplo, del 30/12 al 02/01.',data:{}});
+ const finish=(startDate,endDate)=>{
+  if(!startDate||!endDate||startDate<today||endDate<=startDate)return fail();
+  return {data:{startDate,endDate},error:'',recognized:true};
+ };
+ const pair=n.match(/\b(?:del?|desde el) (\d{1,2}) (?:al|hasta el) (\d{1,2})(?: (?:de )?([a-z]+)(?: (?:de )?(\d{4}))?)?$/);
+ if(pair&&!/\d|\b(?:no|o|ayer|hoy|manana)\b/.test(n.slice(0,pair.index))){
+  const first=+pair[1],last=+pair[2],month=months.indexOf(pair[3])+1;
+  if(pair[3]&&!month)return null;
+  if(first===last)return fail();
+  const cross=first>last;
+  if(cross&&(first<20||last>10))return fail();
+  const m=month||Number(today.slice(5,7))+Number(cross);
+  const y=Number(pair[4]||today.slice(0,4));
+  let start=make(y,m-Number(cross),first),end=make(y,m,last);
+  if(!pair[4]&&month&&start&&start<today&&month<Number(today.slice(5,7))){
+   start=make(y+1,m-Number(cross),first);end=make(y+1,m,last);
+  }
+  return finish(start,end);
+ }
+ if(previous.startDate&&!previous.endDate&&!previous.dateChoice){
+  const single=n.match(/^(?:(?:la )?salida (?:es )?|salgo )?(?:el )?(\d{1,2})(?:\/(\d{1,2})(?:\/(\d{2}|\d{4}))?)?$/);
+  if(single){
+   const [y,m,d]=previous.startDate.split('-').map(Number),day=+single[1],month=+single[2];
+   if(single[2]&&(!month||month>12))return fail();
+   const rollover=d>=20&&day<=10;
+   const year=single[3]?Number(single[3].length===2?'20'+single[3]:single[3]):y+Number(m===12&&month===1);
+   return finish(previous.startDate,make(year,month||m+Number(rollover),day));
+  }
+ }
+ return null;
+}
+export function familyStay(input){
+ const text=numeric(input).replace(/\s+/g,' ').replace(/[.!?]+$/,'');
+ const baby='(?:bebes?|ninos?|ninas?)';
+ const age='(?: de (?:\\d{1,2}(?:[.,]\\d+| ?1\\s*/\\s*2| ?½)?(?: anos?| meses?)?(?: y medio)?))?';
+ const m=text.match(new RegExp('^(?:somos |para |seremos )?(\\d{1,2})(?: (adultos?|personas?|huespedes?))? (y|mas|\\+|incluyendo|incluido|incluida|contando) (\\d{1,2}) ('+baby+')'+age+'$'));
+ if(!m)return null;
+ const total=+m[1],children=+m[4],included=/^(inclu|contando)/.test(m[3]);
+ if(!total||!children||included&&total<children)return null;
+ return {count:included?total:total+children,base:total,clarify:!included&&!m[2]?.startsWith('adult')&&m[3]==='y',description:String(input).trim()};
+}
 export function parseLodgingDates(input,{now=new Date(),previous={}}={}){
  const n=norm(input),base={startDate:previous.startDate,endDate:previous.endDate},today=new Date(new Date(now).getTime()-4*3600000).toISOString().slice(0,10);
+ const brief=shortStayRange(input,now,previous);
+ if(brief)return brief;
+ if(familyStay(input)||/^(?:un |el |mi )?(?:bebe|nino|nina) de \d/.test(n))return {data:base,recognized:false,error:''};
  const night=conversationalNight(input,now,base);
  if(night)return night.error?{data:{},recognized:true,error:night.error}:finish(night);
  // Resolve an earlier distinction between date boundaries and nights stayed.

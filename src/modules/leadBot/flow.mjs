@@ -210,6 +210,16 @@ export function stepSession(previous,input,options={}){
  const recurringDates='📅 ¿Podrías indicarme la fecha de entrada y salida que necesitas?';
  const courtesy= !hasMedia&&commercialCourtesy(s,input);
  if(courtesy)return end(courtesy);
+ if(!hasMedia&&s.serviceKey==='car'&&s.stage==='car_quote'){
+  const p=s.carPartial||{};
+  if(/\b(?:tengo rato explicandote|ya te (?:lo )?(?:explique|dije varias veces)|no me entiendes|no estas entendiendo|me sigues preguntando lo mismo)\b/.test(n)){
+   const detail=[p.startDate&&'Retiro '+dateLabel(p.startDate)+' '+(p.deliveryTime||''),p.endDate&&'Devolución indicada '+dateLabel(p.endDate)+' '+(p.returnTime||'')].filter(Boolean).join(' · ');
+   if(detail)s.data.answers.reviewCar={label:'Horario por revisar',value:detail};
+   return pass('Disculpa por hacerte repetir la información. Te paso con un asesor para revisar el horario contigo.');
+  }
+  if(p.startDate&&/^(?:lo necesito|si lo necesito|me interesa|por favor|porfa)[.! ]*$/.test(n))return end();
+  if(p.ambiguousTime&&/^(?:san|an|pn|amm|pmm)[.! ]*$/.test(n))return end();
+ }
  const recovered= !hasMedia&&catalogRecovery(s,input,options);
  if(recovered)return {...end(recovered.reply),session:recovered.session,availability:recovered.availability};
  if(text==='.')return pass('');
@@ -264,6 +274,7 @@ export function stepSession(previous,input,options={}){
   const relative=relativeCarTime(text,previous);
   if(relative){if(relative.error)return {data:previous,error:relative.error,recognized:true};s.data.aiNeedsConfirmation=true;return relative;}
   const local=parseNaturalRequest(text,{now:options.now||new Date(),previous});
+  if(local.carContext||previous.ambiguousTime&&local.recognized||previous.startDate&&!previous.deliveryTime&&local.data.startDate===previous.startDate&&local.data.deliveryTime&&local.carDateKeys?.length===1)return local;
   if(!aiIntake||local.error)return local;
   if(local.recognized){
    // A date just parsed from the customer takes priority over a conflicting inferred year.
@@ -354,10 +365,47 @@ export function stepSession(previous,input,options={}){
  const carPrompt=returning?recurringCarPrompt:options.carQuotePrompt||CAR_QUOTE_PROMPT;
  const askCar=()=>{s.stage='car_quote';s.mode='bot';return end(s.data.transmissionPreference&&s.data.transmissionPreference!=='any'?carMissingMessage(s.carPartial||{},s.data.transmissionPreference):carPrompt);};
  const collectCar=()=>{s.stage='car_quote';s.mode='bot';
-  const parsed=carParsed(s.carPartial||{});const partial=parsed.data;s.carPartial=partial;
-  if(parsed.error)return end(parsed.error);
+  let confirmed=false;
+  if(s.proposedReturn&&s.carPartial){
+   if(/^(?:si|si correcto|correcto|exacto|asi es|confirmo|si a la misma hora)[.! ]*$/.test(n)){
+    s.carPartial.endDate=s.proposedReturn;confirmed=true;
+   }else if(/^no[.! ]*$/.test(n)){
+    delete s.proposedReturn;delete s.carPartial.endDate;delete s.carPartial.returnTime;
+    return end('¿Qué día y a qué hora lo devolverías?');
+   }
+   delete s.proposedReturn;
+  }
+  const parsed=confirmed?{data:s.carPartial}:carParsed(s.carPartial||{});const partial=parsed.data;s.carPartial=partial;
+  if(parsed.error&&!(partial.ambiguousTime==='returnTime'&&partial.ambiguousHour&&partial.startDate&&partial.deliveryTime&&partial.endDate&&parsed.error.includes('a. m. o p. m.')))return end(parsed.error);
+  if(partial.startDate&&partial.deliveryTime&&partial.endDate&&partial.ambiguousTime==='returnTime'&&partial.ambiguousHour){
+   const hour=Number(partial.ambiguousHour.slice(0,2))%12||12;
+   const clock=hour+partial.ambiguousHour.slice(2);
+   return end('Para devolverlo el '+dateLabel(partial.endDate).slice(0,5)+', ¿sería a las '+clock+' a. m. o a las '+clock+' p. m.?');
+  }
+  if(partial.startDate&&!partial.endDate&&!partial.returnTime&&!preferenceChanged){
+   const day=dateLabel(partial.startDate).slice(0,5);
+   if(partial.deliveryTime)return end('🚘 Retiro el '+day+' a las '+partial.deliveryTime+'. ¿Qué día y a qué hora lo devolverías?');
+   return end('🚘 ¿A qué hora retirarías el vehículo el '+day+'?');
+  }
+  if(partial.startDate&&partial.deliveryTime&&partial.endDate&&!partial.returnTime&&!preferenceChanged)
+   return end('¿A qué hora lo devolverías el '+dateLabel(partial.endDate).slice(0,5)+'?');
   const missing=carMissingMessage(partial,preferenceChanged?s.data.transmissionPreference:'');if(missing)return end(missing);
-  let request;try{request=carRequest({...s.data,...partial},options.now||new Date());}catch(e){s.carPartial={...partial};return end(e.message+'\n\nIndícame el dato que deseas corregir.');}
+  let request;try{request=carRequest({...s.data,...partial},options.now||new Date());}catch(e){
+   if(e.message==='La devolución debe ser posterior a la recepción.'){
+    const mismatch=[partial.startDate,partial.deliveryTime,partial.endDate,partial.returnTime].join('|');
+    if(s.lastCarMismatch===mismatch)return pass('Disculpa, sigo sin poder confirmar el horario. Te paso con un asesor para revisarlo contigo.');
+    s.lastCarMismatch=mismatch;
+    const start=dateLabel(partial.startDate).slice(0,5)+' a las '+partial.deliveryTime;
+    if(partial.startDate===partial.endDate&&partial.returnTime===partial.deliveryTime){
+     const nextDay=new Date(Date.parse(partial.startDate+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+     s.proposedReturn=nextDay;
+     return end('Tengo el retiro y la devolución el '+start+'. ¿Lo devolverías al día siguiente, el '+dateLabel(nextDay).slice(0,5)+' a las '+partial.returnTime+'?');
+    }
+    delete s.carPartial.endDate;delete s.carPartial.returnTime;
+    return end('Tengo el retiro el '+start+'. ¿Qué día y a qué hora lo devolverías después del retiro?');
+   }
+   s.carPartial={...partial};return end(e.message+'\n\nIndícame el dato que deseas corregir.');}
+  delete s.lastCarMismatch;delete s.proposedReturn;
   Object.assign(s.data,request);s.data.answers.car_dates={label:'Retiro y devolución',value:`${dateLabel(request.startDate)} ${request.deliveryTime} al ${dateLabel(request.endDate)} ${request.returnTime}`};s.carPartial={};s.stage='availability_search';s.mode='bot';
   return {...end(),availability:true};
  };

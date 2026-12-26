@@ -110,6 +110,40 @@ function spokenDateText(input,previous,service){
 }
 export function parseNaturalRequest(input,{now=new Date(),previous={},service='car'}={}){
  const words={una:1,un:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12};
+ if(service==='car'){
+  const plain=norm(input).replace(/\s+/g,' ').trim();
+  // Preserve the pending hour across WhatsApp corrections such as "Am*".
+  if(previous.ambiguousTime&&/^\**\s*(?:[ap]\s*\.?\s*m\.?|(?:de|por) la (?:manana|tarde|noche))\s*\**[.! ]*$/.test(plain))
+   input=plain.replace(/\*/g,'').trim();
+  // Two clocks followed by their labels, rather than prefixed by them.
+  const pair=plain.match(/^(.+?)\s+(?:recibir|recepcion|retiro|recoger)[, ]+(.+?)\s+(?:entrega|entega|devolucion|devolver|entregar)[.! ]*$/);
+  if(pair)input='retiro '+pair[1]+' devolucion '+pair[2];
+  const rel=plain.match(/\b(?:al (?:dia siguiente|siguiente dia|otro dia)|el (?:dia siguiente|siguiente dia|otro dia)|un dia despues|24 horas despues)\b/);
+  if(rel&&!/\b(?:no|excepto|quizas|o)\b/.test(plain)){
+   const before=plain.slice(0,rel.index).replace(/\b(?:y |para )?(?:lo )?(?:devuelvo|devolver|entrego|entregar|devolucion|regreso|hasta)\s*$/,'').trim();
+   const after=plain.slice(rel.index+rel[0].length).replace(/^[, ]+|[.! ]+$/g,'');
+   if(!before||/^(?:y|seria|para|la|lo|se lo)$/.test(before)||/\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|hoy|manana|retiro|recibir|recoger)\b|\d/.test(before)){
+    const pickup=before?parseNaturalRequest(before,{now,previous,service}):{data:previous};
+    if(pickup.error)return pickup;
+    const base={...pickup.data};
+    if(!base.startDate)return {data:base,error:'¿Qué día y a qué hora retirarías el vehículo?',recognized:true};
+    if(!Number.isFinite(Date.parse(base.startDate+'T00:00:00Z')))return {data:base,error:'¿Qué fecha de retiro deseas consultar?',recognized:true};
+    base.endDate=addDays(base.startDate,1);
+    if(after||rel[0]==='24 horas despues')delete base.returnTime;
+    if(base.ambiguousTime==='returnTime'){delete base.ambiguousTime;delete base.ambiguousHour;}
+    const same=/^(?:a )?(?:la )?misma hora$/.test(after)||(!after&&rel[0]==='24 horas despues');
+    if(same&&base.deliveryTime)base.returnTime=base.deliveryTime;
+    if(after&&!same){
+     const clock=parseNaturalRequest('devolucion '+after,{now,previous:base,service});
+     if(clock.carDateKeys?.length||clock.data.startDate!==base.startDate||clock.data.endDate!==base.endDate)
+      return {data:{...previous},error:'¿Qué fecha y hora exactas prefieres para devolver el vehículo?',recognized:true};
+     if(clock.error)return {...clock,carContext:true};
+     if(clock.data.returnTime)base.returnTime=clock.data.returnTime;
+    }
+    return {data:base,recognized:true,error:'',carContext:true,carDateKeys:['endDate']};
+   }
+  }
+ }
  const clockInput=service==='car'?norm(input).replace(/\b(devuelvo|devolver|devolucion|regreso)\s+(?=\d{1,2}\s*(?:[ap]\s*\.?\s*m\b|de la (?:tarde|manana|noche)))/g,'$1 a las '):input;
  let text=spokenDateText(clockInput,previous,service).replace(/\b(una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)(?=\s+(?:de|por)\s+la\s+(?:manana|tarde|noche))/g,w=>String(words[w])).replace(/\b(a las?|las?)\s+(una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g,(_,prefix,w)=>prefix+' '+words[w]).replace(/\b(\d{1,2})\s+y\s+(media|cuarto)(?=\s+(?:de|por)\s+la)/g,(_,hour,part)=>hour+':'+(part==='media'?'30':'15'));
  if(service==='car'){
@@ -150,6 +184,7 @@ export function parseNaturalRequest(input,{now=new Date(),previous={},service='c
    let target=targetAt(text,t.index,service);
    // Without a new label, a second date/time in the same message is the return.
    if(tokens.length===2&&i===1&&target===targetAt(text,tokens[0].index,service))target='end';
+   if(service==='car'&&!target&&kind==='Date'&&tokens.length===1&&t.value===previous.startDate&&!previous.deliveryTime&&times.length===1&&!/\b(?:devolucion|devuelvo|entrego|regreso|hasta|mismo dia)\b/.test(text))target='start';
    if(!target&&kind==='Time'&&tokens.length===1&&previous.ambiguousTime)target=previous.ambiguousTime==='returnTime'?'end':'start';
    if(!target)target=tokens.length===2?(i?'end':'start'):!data[first]?'start':!data[second]?'end':'start';
    const key=target==='end'?second:first;

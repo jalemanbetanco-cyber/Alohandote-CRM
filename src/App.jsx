@@ -5847,13 +5847,37 @@ function rentalReceiptSummary(r, rates) {
   const legacyBs = reseller && !r.resellerCustomerPaymentHistory?.length &&
     isBsPaymentMethod(r.resellerCustomerPaymentMethod) && num(r.resellerCustomerPaidAmount)>0 &&
     !(num(r.resellerCustomerPaidUsd)>0);
-  const missingRate = history.some(p => isBsPaymentMethod(p.method) &&
-    (num(p.rawAmount)>0 || num(p.amountBs)>0) && !(num(p.amountUsd)>0));
-  const unresolved = !Number.isFinite(paid) || !Number.isFinite(pending) ||
+  // A small bolivar payment can have a zero USD display value even with a valid rate.
+  const bsRows=history.filter(p=>isBsPaymentMethod(p.method||r.paymentMethod) && num(p.amountBs||p.rawAmount)>0);
+  const rateFor=p=>num(p.bcvEuroRate)||num(r.bcvEuroRate)||num(r.exchangeRateSnapshot)||
+    (num(r.totalAmountBs)>0 ? num(r.totalAmountBs)/total : 0);
+  const receivedBs=Number(bsRows.reduce((sum,p)=>sum+num(p.amountBs||p.rawAmount),0).toFixed(2));
+  let missingRate=false, tiny=false, credit=0;
+  for(const p of bsRows){
+    if(num(p.amountUsd)>0)continue;
+    const fx=rateFor(p);
+    if(!(fx>0) || !Number.isFinite(fx)){missingRate=true;continue;}
+    const usd=num(p.amountBs||p.rawAmount)/fx;
+    if(usd>=0.005){missingRate=true;continue;}
+    tiny=true;
+    credit+=usd;
+  }
+  const singleRate=bsRows.length>0 && bsRows.length===history.length &&
+    bsRows.every(p=>rateFor(p)===rateFor(bsRows[0])) ? rateFor(bsRows[0]) : 0;
+  // Retain the original payment in Bs without crediting it a second time.
+  const rentalRate=num(r.bcvEuroRate)||num(r.exchangeRateSnapshot)||singleRate;
+  const sameRate=singleRate>0 && Math.abs(singleRate-rentalRate)<0.00001;
+  const fixedBs=num(r.totalAmountBs);
+  const comparable=sameRate && (!fixedBs || Math.abs(fixedBs-total*rentalRate)<0.011);
+  const pendingBs=comparable ? Math.max(0,Number(((fixedBs||total*rentalRate)-receivedBs).toFixed(2))) : null;
+  const value=tiny&&!missingRate&&!legacyBs ?
+    Math.max(0,Number((total-history.reduce((sum,p)=>sum+num(p.amountUsd),0)-credit).toFixed(2))) : pending;
+  const unresolved = !Number.isFinite(paid) || !Number.isFinite(value) ||
     legacyBs || missingRate || (!reseller && !history.length && isBsPaymentMethod(r.paymentMethod) &&
       storedPaidBs(r,rates)>0 && !(paid>0)) ||
-    (pending===0 && !(paid>0)) || paid<0;
-  return {total,paid,pending,state:unresolved ? "review" : pending===0 ? "paid" : "due"};
+    (value===0 && (!(paid>0) || (tiny && pendingBs>0))) || paid<0;
+  return {total,paid,pending:value,receivedBs,pendingBs,tiny,rentalRate,
+    state:unresolved ? "review" : value===0 ? "paid" : "due"};
 }
 
 function rentalTaskBalance(record, info, delivery) {
@@ -5928,17 +5952,20 @@ function RentalTaskReceipt({docId, reservationId, vehicleId, rates, onPrint, del
   </div>;
   return <section aria-label="Cobro de Renta Car" style={{margin:"0 0 14px",padding:14,borderRadius:16,border:"1px solid "+(paid?"#addbc6":due?"#f2bcb4":"#ebd4ab"),background:paid?"#effaf4":due?"#fff5f3":"#fff9ee",color,display:"grid",gap:10}}>
     <div role="status" style={{display:"grid",gap:7,lineHeight:1.3}}>
+      {info?.receivedBs>0 && (info.tiny || info.state==="review") &&
+        <small style={{color}}>Abono en Bs registrado · {bsMoney(info.receivedBs)}</small>}
       {paid ? <strong style={{color,fontSize:16}}>Pago completo · Nada por cobrar</strong> : balance ? <>
         {line("Saldo del alquiler",balance.rental)}
+        {info.tiny && info.pendingBs!==null && <small style={{color,textAlign:"right"}}>Saldo del alquiler en Bs · {bsMoney(info.pendingBs)}</small>}
         {line("Depósito pendiente",balance.deposit)}
         {due && line("Total por cobrar",balance.total,true)}
         {due && delivery && <div style={{fontSize:13,fontWeight:600}}>Cobra el total pendiente antes de entregar el vehículo.</div>}
         {!due && <strong style={{fontSize:13,color}}>Confirma el depósito con Administración antes de cobrar.</strong>}
       </> : <strong style={{color}}>{record?"Pago sin verificar. Consulta con Administración.":notice}</strong>}
     </div>
-    {balance && <button type="button" className="secondary" style={{display:"inline-flex",justifyContent:"center",alignItems:"center",gap:7,width:"100%",minHeight:42,background:"#fff",color:"#302e2a",border:"1px solid #0002",borderRadius:22,fontWeight:700}} onClick={()=>{
+    {info && <button type="button" className="secondary" style={{display:"inline-flex",justifyContent:"center",alignItems:"center",gap:7,width:"100%",minHeight:42,background:"#fff",color:"#302e2a",border:"1px solid #0002",borderRadius:22,fontWeight:700}} onClick={()=>{
       if(navigator.onLine===false){setRecord(null);setNotice("Sin conexión. Pago sin verificar.");return;}
-      onPrint(record);
+      onPrint(record,{info,balance});
     }}><FileText size={16}/> Ver recibo PDF</button>}
     {!record && <button type="button" className="secondary" onClick={()=>retry(v=>v+1)}>Volver a verificar</button>}
   </section>;
@@ -31459,7 +31486,7 @@ ${catalogScript}
     showSuccess("Recibo generado correctamente");
   }
 
-  function generateReceipt(reservation) {
+  function generateReceipt(reservation, task = null) {
     const printWindow = preparePrintableWindow();
     const registeredDeposit = securityDepositForReservation(reservation);
     const vehicle = vehicles.find((v) => v.id === reservation.vehicleId);
@@ -31471,7 +31498,9 @@ ${catalogScript}
         reservation.resellerCustomerPaymentMethod ||
         "$ Efectivo"
       : reservation.paymentMethod || "";
-    const pending = resellerReceipt
+    const info=task?.info;
+    const review=info?.state==="review";
+    const pending = info ? info.pending : resellerReceipt
       ? Math.max(
           0,
           Number(
@@ -31479,7 +31508,7 @@ ${catalogScript}
           ),
         )
       : pendingAmount(reservation, exchangeRates);
-    const rate = euroRateValue(exchangeRates, reservation.bcvEuroRate);
+    const rate = info?.tiny && info.rentalRate>0 ? info.rentalRate : euroRateValue(exchangeRates, reservation.bcvEuroRate);
     const days = dayCount(reservation.startDate, reservation.endDate);
     const washFee =
       vehicleWashVacuumFee(reservation) || vehicleWashVacuumFee(vehicle);
@@ -31493,9 +31522,9 @@ ${catalogScript}
     const receiptHtml = buildCarReceiptHtml({
       headerHtml: genericDoc ? "" : alohandotePdfHeader(),
       footerHtml: genericDoc ? "" : alohandoteContactFooter(),
-      customerNote: "",
-      guaranteePendingValue: guaranteePending,
-      combinedPendingValue: guaranteePending === null ? "Por conciliar" : money(Number((pending + guaranteePending).toFixed(2))),
+      customerNote: review ? "Abono registrado. Saldo por conciliar con Administración." : "",
+      guaranteePendingValue: task ? task.balance?.deposit ?? null : guaranteePending,
+      combinedPendingValue: task ? (task.balance?.total == null ? "Por conciliar" : money(task.balance.total)) : guaranteePending === null ? "Por conciliar" : money(Number((pending + guaranteePending).toFixed(2))),
       generic: genericDoc,
       title: "Comprobante de reserva - Renta Car",
       pageTitle: receiptNumber(reservation),
@@ -31562,7 +31591,7 @@ ${catalogScript}
           value: documentMoneyValue(
             daily,
             receiptPaymentMethod,
-            exchangeRates,
+            info?.tiny ? { bcvEuro: rate } : exchangeRates,
             rate,
           ),
         },
@@ -31571,33 +31600,36 @@ ${catalogScript}
           value: documentMoneyValue(
             washFee,
             receiptPaymentMethod,
-            exchangeRates,
+            info?.tiny ? { bcvEuro: rate } : exchangeRates,
             rate,
           ),
         },
         ...(deliveryFee > 0 ? [{
           label: "Traslado a domicilio",
-          value: documentMoneyValue(deliveryFee, receiptPaymentMethod, exchangeRates, rate),
+          value: documentMoneyValue(deliveryFee, receiptPaymentMethod, info?.tiny ? { bcvEuro: rate } : exchangeRates, rate),
         }] : []),
         {
           label: "Costo total del servicio",
           value: documentMoneyValue(
             total,
             receiptPaymentMethod,
-            exchangeRates,
+            info?.tiny ? { bcvEuro: rate } : exchangeRates,
             rate,
           ),
         },
         ...carDocumentDepositReceiptRows(reservation, registeredDeposit),
         {
           label: "Monto abonado / reserva",
-          value: resellerReceipt
+          value: (info?.tiny || review) && info.receivedBs>0
+            ? bsMoney(info.receivedBs) + (review ? " · Por conciliar" : info.paid>0 ? " · Total abonado " + money(info.paid) : "")
+            : resellerReceipt
             ? resellerCustomerPaidDocumentValue(reservation)
             : documentPaidValue(reservation, exchangeRates),
         },
       ],
       totalLabel: deposit > 0 ? "Pendiente del alquiler" : "Pendiente",
-      totalValue: documentMoneyValue(
+      totalValue: review ? "Por conciliar" : info?.tiny ?
+        money(pending) + (info.pendingBs===null ? "" : " / "+bsMoney(info.pendingBs)) : documentMoneyValue(
         pending,
         receiptPaymentMethod,
         exchangeRates,
@@ -31606,7 +31638,7 @@ ${catalogScript}
       financialAmountLabel: documentFinancialAmountLabel(
         receiptPaymentMethod,
       ),
-      rateValue: documentRateValue(receiptPaymentMethod, rate),
+      rateValue: review ? "Por conciliar" : documentRateValue(receiptPaymentMethod, rate),
       note: carDocumentDepositNote(reservation),
     });
     writePrintableWindow(

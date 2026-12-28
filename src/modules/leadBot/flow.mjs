@@ -263,6 +263,10 @@ export function stepSession(previous,input,options={}){
   const mediaReply=['audio','voice','voice_note','voice-note','ptt'].includes(inputType)?`Por el momento, no puedo reproducir audios ni notas de voz.\nPara continuar con tu consulta, por favor ayúdame respondiendo por escrito:\n\n${prompt}`:`Gracias, recibí tu ${label}. Para continuar con tu consulta, por favor descríbeme por escrito qué necesitas.\n\n${prompt}`;
   return end(mediaReply);
  }
+ if(key==='lodging'&&s.stage==='q:lodging_people'&&!s.familyCheck&&!s.pendingNights&&/^(?:de |para )?este mes[.!]?$/.test(n)&&s.data.startDate&&s.data.endDate){
+  const month=new Date(new Date(options.now??Date.now()).getTime()-14400000).toISOString().slice(0,7);
+  if(s.data.startDate.startsWith(month))return end('Sí, del '+stayLabel(s.data.startDate)+' al '+stayLabel(s.data.endDate)+'. 👥 ¿Cuántas personas se hospedarán en total?');
+ }
  const nightInput=key==='lodging'&&conversationalNight(text,options.now,s.partial?.data||s.data);
  const familyInput=key==='lodging'&&familyStay(text);
  const aiMatches=!carried&&!(key==='lodging'&&(nightInput||s.pendingNights||briefStay||familyInput||s.familyCheck))&&usable&&(ai.service===key||ai.service==='unknown');
